@@ -66,13 +66,62 @@ shows his state, `/quit` exits.
 | `--test MINUTES` | simulate as fast as possible, with a scripted visitor |
 | `--reset` | start over: new world, empty memory, fresh character |
 | `--port N` | web view port, `0` turns it off |
+| `--host ADDR` | where the web view listens: `127.0.0.1` (default, this PC only) or `0.0.0.0` (home network / Tailscale) |
 
 Environment variables: `OTTO_MODEL` (default `qwen3:8b`), `OTTO_EMBED_MODEL`
 (default `nomic-embed-text`), `OTTO_DATA` (where state and memory live,
-default `data/`), `OLLAMA_HOST`.
+default `data/`), `OTTO_KEEP_ALIVE` (how long Ollama keeps the model loaded,
+default `30m`; `-1` = always), `OLLAMA_HOST`.
 
 `bench.py` measures how fast your machine runs the model and whether it
 returns valid JSON: `python3 bench.py qwen3:8b 5`.
+
+## Keep Otto alive 24/7 on a Windows PC
+
+Any always-on PC works, even without a graphics card: the model then runs on
+the processor, so Otto thinks more slowly (expect tens of seconds per decision
+on a 6-core desktop CPU). Time slows down while he thinks, so he does not lose
+hours. The fixed part of his prompt is sent first so Ollama can keep it cached
+and only read the short, changing situation each time.
+
+1. Install [Python 3.12](https://www.python.org/downloads/) (tick *Add
+   python.exe to PATH*; not the Microsoft Store version), [Ollama](https://ollama.com/download)
+   and [Git](https://git-scm.com/download/win).
+2. Get the code:
+   ```powershell
+   git clone https://github.com/IvanIvPe/ai-pet.git
+   cd ai-pet
+   ```
+3. Find the right model for that machine. Try a few and keep the one that is
+   fast enough for you:
+   ```powershell
+   ollama pull qwen3:8b
+   python bench.py qwen3:8b 3
+   ollama pull qwen3:30b-a3b
+   python bench.py qwen3:30b-a3b 3
+   ```
+   `qwen3:30b-a3b` is larger (about 19 GB of RAM) but only uses about 3B
+   parameters per step, so on a CPU it is often as fast as a small model and
+   clearly smarter. `qwen3:4b` is the light option.
+4. In PowerShell started with **Run as administrator**, from the `ai-pet` folder:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -Model qwen3:8b
+   ```
+   This adds two tasks that start when Windows boots, even before anyone logs
+   in (Ollama, and Otto who restarts himself if he crashes), opens the port
+   only for your home network and Tailscale, and keeps the PC from sleeping on
+   mains power. Run it again to change the model or speed;
+   `deploy\windows\uninstall.ps1` undoes it.
+5. Open `http://<that-pc's-ip>:8765` from your laptop or phone at home. To
+   reach Otto from anywhere, install [Tailscale](https://tailscale.com) on that
+   PC and on your devices, then open `http://<pc-name>:8765`.
+
+Log: `data\otto.log`. To bring a world you already have, copy your `data\`
+folder over before running the installer.
+
+Otto's page is meant for you and people you trust. Before putting it on the
+open internet, add HTTPS and rate limits in front of it, and expect visitors
+to try to talk him into things.
 
 ## Files
 
@@ -85,3 +134,4 @@ returns valid JSON: `python3 bench.py qwen3:8b 5`.
 | `sim/run.py` | main loop, live and test modes |
 | `sim/web.py` | tiny HTTP server: live events (SSE), talking, diary |
 | `web/index.html` | the 3D town and Otto's journal |
+| `deploy/windows/` | install and uninstall scripts for a 24/7 Windows PC |
