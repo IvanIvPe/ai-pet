@@ -1,0 +1,12 @@
+# Otto's live state, memories and evolving character (created at runtime)
+data/
+
+# Python
+__pycache__/
+*.pyc
+*.tmp
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
