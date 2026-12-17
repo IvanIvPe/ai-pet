@@ -24,7 +24,7 @@ MOVES = {
     "sleep":   "sleep(): sleep until rested. Only at home (or anywhere if exhausted).",
     "draw":    "draw(subject): draw something. Only at the studio.",
     "read":    "read(topic): read a picture book. Only at the library while it is open (09-18).",
-    "talk":    "talk(person): talk with a visitor who is here. Put your words in 'say'.",
+    "talk":    "talk(person): talk with a visitor who is here (only names under 'Visitors here'; not Vesna). Put your words in 'say'.",
     "rest":    "rest(): sit down and rest for a while. Anywhere, unless you are too restless.",
     "sell":    "sell(): sell your newest unsold drawing to Vesna at the bakery while it is open (3 acorns, she buys at most 2 a day).",
     "forage":  "forage(): look for acorns under the oak at home or in the reeds by the pond (you may find 0-2).",
@@ -174,16 +174,18 @@ class World:
             if target not in PLACES:
                 return f"there is no place called '{target}'"
             if target == self.place:
-                return f"you are already at the {target}"
+                return (f"you are already at the {target}; no need to walk, "
+                        "just do what you came for here")
         if move == "eat":
             if "food" not in tags or not self.is_open(self.place):
-                return "there is no food here right now"
+                return ("there is no food here right now; your pantry at home always has food, "
+                        "and the bakery has some while it is open")
             if self.hunger < 15:
                 return "you are too full to eat"
         if move == "sleep" and "bed" not in tags and self.energy > 10:
-            return "your bed is at home"
+            return "your bed is at home: walk_to(home) first, then sleep()"
         if move == "draw" and "paper" not in tags:
-            return "your paper and crayons are at the studio"
+            return "your paper and crayons are at the studio: walk_to(studio) first, then draw()"
         if move == "read" and ("books" not in tags or not self.is_open(self.place)):
             return "there are no books to read here right now"
         if move == "rest" and self.boredom >= 80:
@@ -208,14 +210,28 @@ class World:
             if self.acorns < step["cost"]:
                 return f"you need {step['cost']} acorns for this step but have only {self.acorns}"
         if move == "talk" and target not in self.here():
-            return f"{target or 'nobody'} is not here"
+            return self._talk_hint(target)
         if move == "continue":
             if not self.paused:
-                return "you were not interrupted in anything"
+                return ("you were not interrupted in anything, so there is nothing to continue; "
+                        "choose the move itself instead")
             p = self.paused
             if p["move"] != "walk_to" and p.get("at") != self.place:
                 return f"you left the {p.get('at')}, so you cannot go back to {p['move']}() here"
         return None
+
+    def _talk_hint(self, target: str) -> str:
+        """talk() only works with visitors. Say what to do instead, or the model keeps trying."""
+        if target.strip().lower() == "vesna":
+            hint = ("Vesna is not someone you can talk() to; you only deal with her through moves. "
+                    "To give her a drawing for acorns, use sell() at the bakery while it is open")
+            step = self.goal_step()
+            if step and "vesna" in step["name"].lower():
+                hint += f"; for your goal step '{step['name']}', use work_on_goal() at the {step['place']}"
+            return hint
+        here = self.here()
+        who = ", ".join(here) if here else "nobody"
+        return f"{target or 'nobody'} is not here; you can only talk() to visitors who are here ({who})"
 
     def start(self, move: str, target: str = "", reason: str = "") -> tuple[bool, str]:
         problem = self.check(move, target)

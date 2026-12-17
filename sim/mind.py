@@ -224,7 +224,9 @@ RULES = "\n".join([
     "them in a sensible order (walk somewhere first, then do the thing there). "
     "Use an empty target when a move needs none. "
     "'say' is what you say out loud now; use an empty string if you stay quiet. "
-    "If someone is waiting for an answer, answer them in 'say'. "
+    "If someone just spoke to you, 'say' must answer them, even if you are about to sleep or leave "
+    "(then tell them so); never leave them without a word. "
+    "If a move was REFUSED, read why and do what it suggests instead of trying the same move again. "
     "Only talk about things you really did or remember; do not make things up. "
     "Resting too much makes you bored; when you feel bored, do something that matters to you, "
     "like working towards your goal.",

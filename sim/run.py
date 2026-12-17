@@ -153,6 +153,13 @@ class Runner:
                     self.set_mind(True)
             for name in speakers:               # visitors wait for the answer, however long it took
                 w.visitors[name] = w.minutes
+            if speakers and not plan.get("say", "").strip():
+                # The model sometimes stays silent (e.g. when it decides to go to bed).
+                # Someone who spoke to Otto always gets at least a word back.
+                names = " and ".join(speakers[:2])
+                sleepy = any(m.get("move") == "sleep" for m in plan["moves"])
+                plan["say"] = (f"Hello {names}! I'm very sleepy, I'm off to bed now." if sleepy
+                               else f"Oh, hello {names}!")
             if plan.get("thought") and plan["thought"] != "(instinct)":
                 self.emit("thought", f"💭 {plan['thought']}  ({plan.get('_stats', '')})")
             if plan.get("say"):
