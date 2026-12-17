@@ -16,7 +16,7 @@
     powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
     powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -Model qwen3:30b-a3b -Scale 2
 
-  Logs: data\otto.log    Stop/start: Task Scheduler, or Stop-ScheduledTask -TaskName Otto
+  Logs: data\otto.log    Restart (after an update): deploy\windows\restart.ps1
 #>
 param(
     [string]$Model = "qwen3:8b",
@@ -28,6 +28,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "common.ps1")
 function Say($msg) { Write-Host "  $msg" }
 function Step($msg) { Write-Host ""; Write-Host "== $msg" -ForegroundColor Cyan }
 function Fail($msg) { Write-Host ""; Write-Host "!! $msg" -ForegroundColor Red; exit 1 }
@@ -104,6 +105,7 @@ $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
     -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0) `
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 
+Stop-Otto     # an Otto that is still running would keep the port and block the new one
 foreach ($name in @("Otto - Ollama", "Otto")) {
     if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
         Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue

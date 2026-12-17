@@ -8,7 +8,9 @@
     powershell -ExecutionPolicy Bypass -File deploy\windows\uninstall.ps1
 #>
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "common.ps1")
 
+Stop-Otto
 foreach ($name in @("Otto", "Otto - Ollama")) {
     if (Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue) {
         Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue

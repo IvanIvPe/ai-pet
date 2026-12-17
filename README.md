@@ -116,7 +116,9 @@ and only read the short, changing situation each time.
    reach Otto from anywhere, install [Tailscale](https://tailscale.com) on that
    PC and on your devices, then open `http://<pc-name>:8765`.
 
-Log: `data\otto.log`. To bring a world you already have, copy your `data\`
+Log: `data\otto.log`. After pulling new code, restart Otto with
+`powershell -ExecutionPolicy Bypass -File deploy\windows\restart.ps1` (it asks
+for administrator rights itself). To bring a world you already have, copy your `data\`
 folder over before running the installer.
 
 Otto's page is meant for you and people you trust. Before putting it on the
