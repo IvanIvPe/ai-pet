@@ -88,8 +88,9 @@ NIGHT_SCHEMA = {
                 "steps": {"type": "array", "minItems": 2, "maxItems": 4, "items": {
                     "type": "object",
                     "properties": {"name": {"type": "string"},
-                                   "place": {"type": "string", "enum": list(PLACES)}},
-                    "required": ["name", "place"]}},
+                                   "place": {"type": "string", "enum": list(PLACES)},
+                                   "cost": {"type": "integer", "minimum": 0, "maximum": 6}},
+                    "required": ["name", "place", "cost"]}},
             },
             "required": ["title", "why", "steps"],
         },
@@ -284,15 +285,25 @@ Now, in your own voice:
 Only use what really happened above.""")
     needs_goal = w is not None and w.goal is None
     if needs_goal:
+        done = "; ".join(w.done_goals[-5:])
         lines.append(
-            "\nYou have reached your last goal" + (f" ({w.done_goals[-1]})" if w.done_goals else "") +
-            ". next_goal: choose a new goal that you would love to reach in the next few days, "
-            "something small and real in Lindenhollow, with 2-4 steps, each at one of the places "
-            f"({', '.join(PLACES)}). Each step will cost 4 acorns.")
+            "\nYou have no goal right now" + (f" (goals you already reached: {done})" if done else "") + ".\n"
+            "next_goal: choose a NEW project you would love to finish in the next few days: making, "
+            "building, growing or fixing something in Lindenhollow that is not there yet. Think of "
+            "what you noticed today, what you like, or what a visitor talked about.\n"
+            "A good project has steps like: get the materials at one place, make or build the parts "
+            "at another, then finish it or use it where it belongs.\n"
+            f"- 2-4 steps, each a piece of real work on the project, done at one of: {', '.join(PLACES)}.\n"
+            "- cost: acorns for the materials that step needs (0-6); 0 when it needs none.\n"
+            "- NOT a step: things you already do every day with your normal moves: drawing for Vesna, "
+            "selling, foraging, earning or buying acorns, eating, sleeping, resting, talking, walking "
+            "somewhere, bringing or showing something to someone, or waiting.\n"
+            "- It must be something different from every goal you already reached.")
     else:
         lines.append("\nnext_goal: you already have a goal, so repeat its title and leave steps as they are.")
 
-    result, stats = chat(character(), "\n".join(lines), NIGHT_SCHEMA, timeout=300, temperature=0.6)
+    # Long timeout: on a CPU this answer is long (diary, memories, a goal) and can take minutes.
+    result, stats = chat(character(), "\n".join(lines), NIGHT_SCHEMA, timeout=600, temperature=0.6)
 
     kept = [r for r in result.get("remember", []) if r.get("text", "").strip()][:5]
     vecs = embed([r["text"] for r in kept]) if kept else None

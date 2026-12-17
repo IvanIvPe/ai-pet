@@ -7,6 +7,7 @@ import json
 import math
 import os
 import random
+import re
 from dataclasses import asdict, dataclass, field
 
 PLACES = {
@@ -47,6 +48,62 @@ BOAT_GOAL = {
     ],
     "step": 0,
 }
+
+# Used when the goal Otto picks at night is not a real project (see goal_problem).
+FALLBACK_GOALS = [
+    {"key": "garden", "title": "plant a little vegetable garden behind your house",
+     "why": "you would love to grow your own carrots", "steps": [
+         {"name": "buy seeds and a small spade at the bakery's market stall", "place": "bakery", "cost": 4},
+         {"name": "dig the beds behind the house", "place": "home", "cost": 0},
+         {"name": "build a little fence around the beds", "place": "home", "cost": 5},
+         {"name": "plant the seeds and water them", "place": "home", "cost": 0}]},
+    {"key": "bench", "title": "build a bench by the pond to watch the ducks from",
+     "why": "your legs get tired watching the ducks", "steps": [
+         {"name": "sketch plans for the bench", "place": "studio", "cost": 0},
+         {"name": "buy wood from Vesna's woodshed", "place": "bakery", "cost": 6},
+         {"name": "build the bench by the pond", "place": "pond", "cost": 2}]},
+    {"key": "kite", "title": "make a kite and fly it over the square",
+     "why": "the wind on the square looks perfect for it", "steps": [
+         {"name": "buy paper and string", "place": "bakery", "cost": 3},
+         {"name": "build the kite frame and paint it", "place": "studio", "cost": 2},
+         {"name": "fly the kite over the square", "place": "square", "cost": 0}]},
+]
+
+# A goal step must be a piece of a project, not something Otto already does with his
+# everyday moves: the model tends to turn "draw, sell to Vesna, wait" into a goal, and
+# those steps never get done because he simply uses draw()/sell() instead.
+CHORE_STEP = re.compile(
+    r"\b(sell\w*|sold|forag\w*|acorns?|money|earn\w*|eat\w*|sleep\w*|nap|rest|talk\w*|chat\w*|"
+    r"wait\w*|walk\w*|go to|bring\w*|show\w*|give|visit\w*)\b|^\s*(draw|read)\b", re.I)
+
+
+_SMALL_WORDS = {"a", "an", "the", "and", "to", "of", "in", "on", "at", "by", "for", "with", "my", "your",
+                "little", "small", "new", "again", "it", "some",
+                # verbs any project shares: compare what is made, not how
+                "build", "make", "get", "go", "do", "plant", "grow", "fix", "sail", "fly", "paint"}
+
+
+def _words(text: str) -> set[str]:
+    return {w.rstrip("s") for w in re.findall(r"[a-z]+", text.lower()) if w not in _SMALL_WORDS}
+
+
+def goal_problem(title: str, steps: list[dict], done: list[str] = ()) -> str | None:
+    """Why a proposed goal is not a real project, or None if it is fine."""
+    if not title.strip():
+        return "it has no title"
+    new = _words(title)
+    for old in done:
+        old_w = _words(old)
+        same = len(new & old_w)
+        if same >= 2 and same / min(len(new), len(old_w)) >= 0.6:
+            return f"it is the same as a goal already reached ({old})"
+    if len(steps) < 2:
+        return "it needs at least 2 steps"
+    chores = [s["name"] for s in steps if CHORE_STEP.search(s.get("name", ""))]
+    if chores:
+        return "these steps are everyday moves, not project work: " + "; ".join(chores)
+    return None
+
 
 WALK_SPEED = 0.25          # map units per game minute
 VISITOR_STAYS = 20         # game minutes a visitor counts as "here" after speaking
@@ -134,12 +191,38 @@ class World:
 
     def set_goal(self, title: str, why: str, steps: list[dict]) -> bool:
         good = [s for s in steps if s.get("name") and s.get("place") in PLACES][:4]
-        if not title or len(good) < 2:
+        if goal_problem(title or "", good, self.done_goals):
             return False
+
+        def cost(s):
+            try:
+                return max(0, min(int(s.get("cost", 4)), 6))
+            except (TypeError, ValueError):
+                return 4
+
         self.goal = {"key": "own", "title": title.strip(), "why": why.strip(), "step": 0,
-                     "steps": [{"name": s["name"].strip(), "place": s["place"], "cost": 4, "minutes": 60}
+                     "steps": [{"name": s["name"].strip(), "place": s["place"], "cost": cost(s), "minutes": 60}
                                for s in good]}
         return True
+
+    def drop_bad_goal(self) -> str | None:
+        """Older versions accepted chore-like goals Otto could never finish. Drop one if
+        it is there, so he picks a real project at night. Returns its title if dropped."""
+        g = self.goal
+        if not g or g.get("key") != "own" or not goal_problem(g["title"], g["steps"]):
+            return None
+        self.goal = None
+        return g["title"]
+
+    def set_fallback_goal(self) -> bool:
+        """A ready-made project, for when the goal Otto picked at night is not usable."""
+        for g in FALLBACK_GOALS:
+            if g["title"] not in self.done_goals:
+                self.goal = {**json.loads(json.dumps(g)), "step": 0}
+                for s in self.goal["steps"]:
+                    s.setdefault("minutes", 60)
+                return True
+        return False
 
     def unsold(self) -> list[dict]:
         return [d for d in self.drawings if not d.get("sold")]

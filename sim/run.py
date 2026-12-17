@@ -20,7 +20,7 @@ import threading
 from . import mind
 from .memory import Memory
 from .mind import MODEL, consolidate, decide, fallback, perceive
-from .world import World, clock, period
+from .world import World, clock, goal_problem, period
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("OTTO_DATA") or os.path.join(ROOT, "data")
@@ -68,6 +68,7 @@ class Runner:
         self.state_path = os.path.join(DATA, "state.json")
         self.w = World.load(self.state_path)
         self.mem = Memory(os.path.join(DATA, "memory.db"))
+        self.dropped_goal = self.w.drop_bad_goal()   # reported once the log is set up
         self.no_llm = args.no_llm
         self.background = False       # live mode: think without stopping the clock
         self.thinking = False
@@ -198,6 +199,8 @@ class Runner:
             self.emit("night", "🌙 Otto drifts off and looks back on his day...")
             if self.no_llm:
                 self.mem.set_meta("consolidated_to", str(self.mem.events_since_last_sleep()[0]))
+                if self.w.goal is None and self.w.set_fallback_goal():
+                    self.emit("goal", f"⭐ New goal: {self.w.goal['title']}")
                 return
             try:
                 r = await in_daemon_thread(consolidate, self.mem, self.w.minutes, self.w)
@@ -213,9 +216,18 @@ class Runner:
             if r.get("change"):
                 self.emit("night", f"🌱 changed: {r['change']}")
             g = r.get("new_goal")
-            if g and self.w.goal is None:
-                if self.w.set_goal(g.get("title", ""), g.get("why", ""), g.get("steps", [])):
-                    steps = ", then ".join(f"{s['name']} ({s['place']})" for s in self.w.goal["steps"])
+            if self.w.goal is None:
+                picked = bool(g) and self.w.set_goal(g.get("title", ""), g.get("why", ""), g.get("steps", []))
+                if not picked:
+                    if g:
+                        steps = [s for s in g.get("steps", []) if isinstance(s, dict)]
+                        why = (goal_problem(g.get("title", ""), steps, self.w.done_goals)
+                               or "its steps were not usable")
+                        self.emit("warn", f"his own goal idea '{g.get('title', '')}' was not a real project ({why})")
+                    picked = self.w.set_fallback_goal()
+                if picked:
+                    steps = ", then ".join(f"{s['name']} ({s['place']}, {s['cost']} acorns)"
+                                           for s in self.w.goal["steps"])
                     self.emit("goal", f"⭐ New goal: {self.w.goal['title']}. Steps: {steps}")
                     self.mem.log(self.w.minutes, "goal", f"you decided on a new goal: {self.w.goal['title']}")
         finally:
@@ -299,6 +311,11 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
         r.emit("event", f"Web view: http://{shown}:{port}{extra}")
     r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else MODEL}. "
                     f"Speed: {r.scale:g} game min / real s. Type 'Name: message' to talk.")
+    if r.dropped_goal:
+        r.emit("goal", f"Otto lets go of '{r.dropped_goal}': it was everyday chores, not a project. "
+                       "He will pick a real goal tonight.")
+        r.mem.log(r.w.minutes, "goal", f"you let go of your goal '{r.dropped_goal}'; tonight you will choose "
+                                       "a real project to work on")
     step = 0.5
     restart_at = None        # loop.time() when a restart was asked for
     while True:
