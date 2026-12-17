@@ -24,7 +24,17 @@ def _ollama_url(raw: str) -> str:
 
 
 OLLAMA = _ollama_url(os.environ.get("OLLAMA_HOST", ""))
-KEEP_ALIVE = os.environ.get("OTTO_KEEP_ALIVE", "30m")   # "-1" keeps the model loaded forever (24/7 server)
+def _keep_alive(raw):
+    # Ollama wants a number of seconds (-1 = forever) or a duration like "30m";
+    # a bare number sent as a string ("-1") is rejected with 400.
+    raw = raw.strip() or "30m"
+    try:
+        return int(raw)
+    except ValueError:
+        return raw
+
+
+KEEP_ALIVE = _keep_alive(os.environ.get("OTTO_KEEP_ALIVE", "30m"))   # -1 keeps the model loaded forever (24/7 server)
 MODEL = os.environ.get("OTTO_MODEL", "qwen3:8b")
 EMBED_MODEL = os.environ.get("OTTO_EMBED_MODEL", "nomic-embed-text")
 HERE = os.path.dirname(__file__)
