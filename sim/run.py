@@ -29,6 +29,11 @@ TEMPLATE = os.path.join(ROOT, "sim", "character.md")
 COLOR = bool(getattr(sys.stdout, "isatty", lambda: False)())   # no escape codes in log files
 NIGHT_BOOST = 6      # nights pass this much faster once he is asleep
 MAX_SCALE = 30
+# Restart without administrator rights (e.g. from a phone): create data/restart.request.
+# Otto saves and exits with RESTART_CODE, and run-otto.cmd starts him again with the new code.
+RESTART_FILE = os.path.join(DATA, "restart.request")
+RESTART_CODE = 75
+RESTART_WAIT = 180   # real seconds to let a thought or the nightly review finish first
 
 C = {"time": "\033[90m", "event": "\033[36m", "say": "\033[1;33m", "thought": "\033[35m",
      "plan": "\033[35m", "visitor": "\033[1;32m", "warn": "\033[31m", "night": "\033[34m", "goal": "\033[1;34m", "end": "\033[0m"}
@@ -269,7 +274,7 @@ class Runner:
             self.inbox.append((name, text))
 
 
-async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> None:
+async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | None:
     loop = asyncio.get_running_loop()
     lines: asyncio.Queue[str] = asyncio.Queue()
 
@@ -295,7 +300,20 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> None:
     r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else MODEL}. "
                     f"Speed: {r.scale:g} game min / real s. Type 'Name: message' to talk.")
     step = 0.5
+    restart_at = None        # loop.time() when a restart was asked for
     while True:
+        if restart_at is None and os.path.exists(RESTART_FILE):
+            try:
+                os.remove(RESTART_FILE)
+            except OSError:
+                pass
+            restart_at = loop.time()
+            r.emit("event", "Restart requested; Otto will restart as soon as he is not in the middle of a thought.")
+        if restart_at is not None and (
+                not (r.thinking or r.reviewing) or loop.time() - restart_at > RESTART_WAIT):
+            r.emit("event", "Restarting Otto...")
+            r.w.save(r.state_path)
+            return RESTART_CODE
         while not lines.empty():
             line = lines.get_nowait()
             if line == "/quit":
@@ -360,7 +378,9 @@ def main() -> None:
                       1440 + 120: ("Ana", "Hello again Otto! Do you remember me?")}
             asyncio.run(test(r, args.test, visits))
         else:
-            asyncio.run(live(r, args.port or None, args.host))
+            code = asyncio.run(live(r, args.port or None, args.host))
+            if code:
+                sys.exit(code)
     except KeyboardInterrupt:
         r.w.save(r.state_path)
 

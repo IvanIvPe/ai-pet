@@ -89,9 +89,12 @@ $lines = @(
     "set OTTO_EMBED_MODEL=$EmbedModel",
     "set OTTO_KEEP_ALIVE=-1",
     "set PYTHONUTF8=1",
+    ":run",
     "rem keep the log from growing forever",
     "if exist data\otto.log for %%F in (data\otto.log) do if %%~zF GTR 20000000 move /y data\otto.log data\otto.old.log >nul",
-    """$Python"" -m sim.run --host 0.0.0.0 --port $Port --scale $Scale < nul >> data\otto.log 2>&1"
+    """$Python"" -m sim.run --host 0.0.0.0 --port $Port --scale $Scale < nul >> data\otto.log 2>&1",
+    "rem 75 = Otto was asked to restart (data\restart.request): start him again with the current code",
+    "if %errorlevel%==75 goto run"
 )
 Set-Content -Path $Launcher -Value $lines -Encoding ASCII
 Say $Launcher
