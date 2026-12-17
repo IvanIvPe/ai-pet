@@ -1,0 +1,276 @@
+"""The mind: what Otto perceives, how he decides, and what he keeps at night.
+
+- perceive():    builds the situation from the world (main thread)
+- decide():      recalls fitting memories and asks the model for 1-3 moves (worker thread)
+- consolidate(): while he sleeps, he looks back on his day: diary, what to keep,
+                 what he thinks of visitors, and small changes to his own character
+- fallback():    simple instincts when the model is unavailable
+"""
+import json
+import os
+import random
+import re
+import urllib.request
+
+from .memory import Memory
+from .world import MOVES, PLACES, World, clock, period
+
+OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+MODEL = os.environ.get("OTTO_MODEL", "qwen3:8b")
+EMBED_MODEL = os.environ.get("OTTO_EMBED_MODEL", "nomic-embed-text")
+HERE = os.path.dirname(__file__)
+CHARACTER = os.environ.get("OTTO_CHARACTER") or os.path.join(HERE, "character.md")
+RECALL_SLOT = "{{RECALL}}"
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "thought": {"type": "string"},
+        "moves": {
+            "type": "array", "minItems": 1, "maxItems": 3,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "move": {"type": "string", "enum": list(MOVES)},
+                    "target": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["move", "target", "reason"],
+            },
+        },
+        "say": {"type": "string"},
+    },
+    "required": ["thought", "moves", "say"],
+}
+
+NIGHT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "diary": {"type": "string"},
+        "remember": {
+            "type": "array", "maxItems": 5,
+            "items": {"type": "object", "properties": {
+                "text": {"type": "string"},
+                "importance": {"type": "integer", "minimum": 1, "maximum": 5}},
+                "required": ["text", "importance"]}},
+        "visitor_notes": {
+            "type": "array",
+            "items": {"type": "object", "properties": {
+                "name": {"type": "string"}, "note": {"type": "string"}},
+                "required": ["name", "note"]}},
+        "likes": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
+        "unsure": {"type": "array", "maxItems": 4, "items": {"type": "string"}},
+        "change": {"type": "string"},
+    },
+    "required": ["diary", "remember", "visitor_notes", "likes", "unsure", "change"],
+}
+
+
+# ---------------------------------------------------------------- model calls
+def _post(path: str, payload: dict, timeout: float) -> dict:
+    req = urllib.request.Request(f"{OLLAMA}{path}", json.dumps(payload).encode(),
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def chat(system: str, user: str, schema: dict, timeout: float = 180, temperature: float = 0.8) -> tuple[dict, str]:
+    out = _post("/api/chat", {
+        "model": MODEL, "stream": False, "think": False, "keep_alive": "30m", "format": schema,
+        "options": {"temperature": temperature, "num_ctx": 6144},
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+    }, timeout)
+    stats = f"{out.get('eval_count', 0)} tok in {out.get('total_duration', 0) / 1e9:.1f}s"
+    return json.loads(out["message"]["content"]), stats
+
+
+def embed(texts: list[str]) -> list[list[float]] | None:
+    try:
+        out = _post("/api/embed", {"model": EMBED_MODEL, "input": texts, "keep_alive": "30m"}, 60)
+        return out["embeddings"]
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------- character
+def character() -> str:
+    with open(CHARACTER) as f:
+        return f.read()
+
+
+def rewrite_character(likes: list[str], unsure: list[str], change: str) -> None:
+    """Replace only the EDITABLE part. The locked core is never touched."""
+    text = character()
+    marker = "<!-- EDITABLE"
+    core = text[:text.index(marker)] if marker in text else text
+    old_changes = re.findall(r"^- (.+)$", text.split("## How I have changed")[1], re.M) \
+        if "## How I have changed" in text else []
+    if change.strip():
+        old_changes = (old_changes + [change.strip()])[-8:]
+
+    def bullets(items):
+        return "\n".join(f"- {i.strip()}" for i in items if i.strip()) or "- (nothing yet)"
+
+    editable = (f"{marker}: Otto may change this part himself while he sleeps. -->\n"
+                f"## Things I like\n{bullets(likes)}\n\n"
+                f"## Things I am unsure about\n{bullets(unsure)}\n\n"
+                f"## How I have changed\n{bullets(old_changes)}\n")
+    tmp = CHARACTER + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(core + editable)
+    os.replace(tmp, CHARACTER)
+
+
+# ---------------------------------------------------------------- deciding
+def perceive(w: World, mem: Memory, trigger: str) -> str:
+    """Runs on the main thread (reads the live world). Memories are filled in later."""
+    lines = [
+        f"It is {clock(w.minutes)} ({period(w.minutes)}).",
+        f"You are at the {w.place}: {PLACES[w.place]['desc']}.",
+        f"You feel: {w.feeling()}.",
+    ]
+    if w.activity:
+        a = w.activity
+        lines.append(f"You are in the middle of: {a['move']}({a['target']}), ~{a['left']:.0f} min left.")
+        lines.append("If you choose new moves, this stops. To finish it after talking, add continue().")
+    else:
+        lines.append("You are not doing anything right now.")
+    if w.queue:
+        nxt = ", ".join(f"{m.get('move')}({m.get('target', '')})" for m in w.queue)
+        lines.append(f"After that you had planned: {nxt}. Your new moves will replace this plan, "
+                     "so include these again if you still want to do them.")
+    if w.drawings:
+        last = ", ".join(d["subject"] for d in w.drawings[-3:])
+        lines.append(f"You have made {len(w.drawings)} drawings so far. Latest: {last}.")
+
+    here = w.here()
+    if here:
+        lines.append("Visitors here:")
+        for name in here:
+            v = mem.visitor(name)
+            if v and v["times"] > 1:
+                note = f" You remember: {v['notes']}" if v["notes"] else ""
+                lines.append(f"- {name} (you have met {v['times']} times).{note}")
+            else:
+                lines.append(f"- {name} (new to you)")
+    else:
+        lines.append("No visitors are here.")
+
+    diary = mem.diary(1)
+    if diary:
+        lines.append(f"\nYour diary from last night: {diary[-1][1]}")
+    lines.append(f"\nThings you remember:\n{RECALL_SLOT}")
+    lines.append("\nWhat happened today so far (most recent last):")
+    for minute, kind, text in mem.recent(10):
+        lines.append(f"- [{clock(minute)}] {text}")
+
+    lines.append(f"\nWHAT JUST HAPPENED: {trigger}")
+    lines.append("\nMoves you know:")
+    lines += [f"- {d}" for d in MOVES.values()]
+    lines.append(
+        "\nChoose 1-3 moves to do in order. Moves are checked when they start, so plan "
+        "them in a sensible order (walk somewhere first, then do the thing there). "
+        "Use an empty target when a move needs none. "
+        "'say' is what you say out loud now; use an empty string if you stay quiet. "
+        "Only talk about things you really did or remember; do not make things up.")
+    return "\n".join(lines)
+
+
+def decide(prompt: str, mem: Memory, now: float, query: str, timeout: float = 180) -> dict:
+    """Recall memories that fit the moment, then ask the model. Runs in a worker thread."""
+    try:
+        q = embed([query])
+        recalled = mem.recall(q[0] if q else None, now, k=5)
+        memories = "\n".join(f"- {m['text']}" for m in recalled) or "- (nothing yet)"
+        plan, stats = chat(character(), prompt.replace(RECALL_SLOT, memories), SCHEMA, timeout)
+        plan["moves"] = [m for m in plan.get("moves", []) if isinstance(m, dict)][:3]
+        if not plan["moves"]:
+            return {"_error": "model chose no moves"}
+        plan["_stats"] = stats
+        plan["_recalled"] = [m["text"] for m in recalled]
+        return plan
+    except Exception as e:  # model missing, timeout, bad JSON...
+        return {"_error": f"{type(e).__name__}: {e}"}
+
+
+# ---------------------------------------------------------------- sleeping
+def consolidate(mem: Memory, now: float) -> dict:
+    """Look back on the day. Runs in a worker thread while Otto sleeps."""
+    top, events = mem.events_since_last_sleep()
+    if not events:
+        return {"diary": "", "kept": [], "forgot": [], "change": ""}
+    day_start = events[0][0]
+    visitors = [v for v in mem.visitors_seen_since(day_start) if v]
+    old = mem.recall(None, now, k=8)
+
+    lines = ["You are falling asleep in your bed. You look back on your day.", "", "What happened:"]
+    lines += [f"- [{clock(m)}] {t}" for m, _, t in events]
+    if visitors:
+        lines.append("\nVisitors you saw:")
+        for v in visitors:
+            lines.append(f"- {v['name']} (met {v['times']} times). What you thought before: {v['notes'] or 'nothing yet'}")
+    if old:
+        lines.append("\nOlder memories you still have:")
+        lines += [f"- {m['text']}" for m in old]
+    lines.append("""
+Now, in your own voice:
+- diary: 2-4 short sentences about your day, like a diary entry.
+- remember: up to 5 things worth keeping (short, specific, first person), with importance
+  1 (small detail) to 5 (something you never want to forget). Do not repeat older memories.
+- visitor_notes: for each visitor above, one sentence of what you now think about them.
+- likes / unsure: your updated lists of things you like and things you are unsure about.
+  Keep what is still true, add what today taught you.
+- change: one short sentence if today changed you a little, otherwise an empty string.
+Only use what really happened above.""")
+
+    result, stats = chat(character(), "\n".join(lines), NIGHT_SCHEMA, timeout=300, temperature=0.6)
+
+    kept = [r for r in result.get("remember", []) if r.get("text", "").strip()][:5]
+    vecs = embed([r["text"] for r in kept]) if kept else None
+    for i, r in enumerate(kept):
+        mem.remember(now, r["text"].strip(), r.get("importance", 2), vecs[i] if vecs else None)
+    known = {v["name"] for v in visitors}
+    for vn in result.get("visitor_notes", []):
+        if vn.get("name") in known and vn.get("note", "").strip():
+            mem.set_visitor_note(vn["name"], vn["note"].strip())
+    if result.get("diary", "").strip():
+        mem.write_diary(now, result["diary"].strip())
+    rewrite_character(result.get("likes", []), result.get("unsure", []), result.get("change", ""))
+    forgot = mem.forget(now)
+    mem.set_meta("consolidated_to", str(top))
+    return {"diary": result.get("diary", ""), "kept": kept, "forgot": forgot,
+            "change": result.get("change", ""), "stats": stats}
+
+
+# ---------------------------------------------------------------- instincts
+def fallback(w: World, speakers: list[str] = ()) -> dict:
+    """Simple instincts, used when the model is unavailable."""
+    def go(place, then):
+        if w.place == place:
+            return [{"move": then, "target": "", "reason": "instinct"}]
+        return [{"move": "walk_to", "target": place, "reason": "instinct"},
+                {"move": then, "target": "", "reason": "instinct"}]
+
+    here = [n for n in speakers if n in w.here()]                     # someone just spoke to him
+    if here and not w.asleep:
+        return {"thought": "(instinct)", "say": f"Oh, hello {here[0]}!",
+                "moves": [{"move": "talk", "target": here[0], "reason": "instinct"}]}
+    if w.energy < 25 or (period(w.minutes) == "night" and w.energy < 95):
+        moves = go("home", "sleep")
+    elif w.hunger > 60:
+        moves = go("bakery" if w.is_open("bakery") else "home", "eat")
+    else:
+        choice = random.choice(["draw", "pond", "read", "rest"])
+        if choice == "draw":
+            subject = random.choice(["the ducks", "the fountain", "a plum pie", "the oak tree"])
+            moves = ([] if w.place == "studio" else
+                     [{"move": "walk_to", "target": "studio", "reason": "instinct"}]) + \
+                    [{"move": "draw", "target": subject, "reason": "instinct"}]
+        elif choice == "read" and w.is_open("library"):
+            moves = go("library", "read")
+        elif choice == "pond" and w.place != "pond":
+            moves = [{"move": "walk_to", "target": "pond", "reason": "instinct"},
+                     {"move": "rest", "target": "", "reason": "instinct"}]
+        else:
+            moves = [{"move": "rest", "target": "", "reason": "instinct"}]
+    return {"thought": "(instinct)", "moves": moves, "say": ""}
