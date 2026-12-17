@@ -121,9 +121,16 @@ class World:
             return "You have no goal right now."
         g = self.goal
         cost = f"needs {step['cost']} acorns" if step["cost"] else "costs nothing"
+        # Small models misjudge "3 >= 4", so say the conclusion outright.
+        missing = step["cost"] - self.acorns
+        if missing > 0:
+            can = (f"You have {self.acorns} acorns, so you CANNOT do this step yet: you need "
+                   f"{missing} more. Earn them first (sell a drawing to Vesna, forage) "
+                   "before you walk there to work_on_goal.")
+        else:
+            can = f"You have {self.acorns} acorns, so you can do this step now."
         return (f"Your goal: {g['title']} ({g.get('why', '')}). Step {g['step'] + 1} of {len(g['steps'])}: "
-                f"{step['name']} at the {step['place']}, {cost}, about {step['minutes']} min. "
-                f"You have {self.acorns} acorns.")
+                f"{step['name']} at the {step['place']}, {cost}, about {step['minutes']} min. {can}")
 
     def set_goal(self, title: str, why: str, steps: list[dict]) -> bool:
         good = [s for s in steps if s.get("name") and s.get("place") in PLACES][:4]
