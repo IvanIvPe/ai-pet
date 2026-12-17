@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lindenhollow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&family=Gaegu:wght@400;700&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<style>
+  :root {
+    --lichen: #DDE5D0;
+    --lichen-deep: #C9D4B8;
+    --pine: #24382B;
+    --pine-soft: #4D6152;
+    --plum: #7A3B62;
+    --honey: #E3A83A;
+    --pond: #8DB8CC;
+    --bark: #8A5A3B;
+    --journal-w: 360px;
+    --ui: "Bricolage Grotesque", system-ui, sans-serif;
+    --hand: "Gaegu", "Comic Neue", cursive;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #9fc4d6; color: var(--pine); font-family: var(--ui); }
+
+  #scene { position: fixed; inset: 0 var(--journal-w) 0 0; }
+  #scene canvas { display: block; outline: none; }
+  #labels { position: fixed; inset: 0 var(--journal-w) 0 0; pointer-events: none; overflow: hidden; }
+  .place-label {
+    position: absolute; transform: translate(-50%, -100%);
+    font-size: 13px; font-weight: 600; color: var(--pine);
+    background: color-mix(in srgb, var(--lichen) 85%, transparent);
+    padding: 2px 8px; border-radius: 9px; white-space: nowrap;
+  }
+  .place-label.closed { color: var(--pine-soft); font-weight: 400; }
+
+  /* Otto's voice: the one handwritten thing on the page */
+  #bubble {
+    position: fixed; transform: translate(-50%, calc(-100% - 14px));
+    max-width: 260px; padding: 10px 14px 12px;
+    font-family: var(--hand); font-size: 22px; line-height: 1.05; color: var(--pine);
+    background: #fffdf6; border: 2px solid var(--pine); border-radius: 18px 18px 18px 4px;
+    pointer-events: none; z-index: 3;
+  }
+  #bubble.thinking { font-size: 26px; padding: 4px 14px 8px; letter-spacing: 3px; border-style: dashed; }
+  #bubble.sleeping { font-size: 24px; color: var(--plum); background: transparent; border: none; }
+
+  /* the field journal */
+  #journal {
+    position: fixed; top: 0; right: 0; bottom: 0; width: var(--journal-w);
+    display: flex; flex-direction: column; gap: 18px;
+    padding: 26px 24px 20px; background: var(--lichen);
+    border-left: 3px solid var(--pine); z-index: 4;
+  }
+  h1 { margin: 0; font-size: 34px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
+  #clock { margin: 6px 0 0; font-size: 17px; font-variant-numeric: tabular-nums; color: var(--pine-soft); }
+  #status { margin: 14px 0 0; font-size: 19px; line-height: 1.3; }
+  #status strong { color: var(--plum); font-weight: 600; }
+
+  .needs { display: grid; grid-template-columns: 58px 1fr; gap: 7px 12px; align-items: center; margin: 0; font-size: 14px; }
+  .needs dt { color: var(--pine-soft); }
+  .needs dd { margin: 0; height: 10px; border-radius: 5px; background: var(--lichen-deep); overflow: hidden; }
+  .needs span { display: block; height: 100%; border-radius: 5px; transition: width .6s ease; }
+  #m-belly { background: var(--bark); }
+  #m-energy { background: var(--pond); }
+  #m-joy { background: var(--honey); }
+
+  #feed-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--pine-soft); }
+  #feed { list-style: none; margin: 0; padding: 0 4px 0 0; overflow-y: auto; flex: 1; scrollbar-width: thin; }
+  #feed li { padding: 5px 0; font-size: 14px; line-height: 1.35; border-bottom: 1px solid var(--lichen-deep); }
+  #feed time { display: block; font-size: 11.5px; color: var(--pine-soft); font-variant-numeric: tabular-nums; }
+  #feed .say { font-family: var(--hand); font-size: 20px; line-height: 1.1; }
+  #feed .visitor { font-weight: 600; }
+  #feed .thought { font-style: italic; color: var(--plum); }
+  #feed .night { color: #3d4f7a; }
+  #feed .warn { color: var(--pine-soft); font-size: 13px; }
+
+  form { display: grid; gap: 8px; margin: 0; }
+  input, textarea, button {
+    font: inherit; font-size: 15px; color: var(--pine);
+    border: 2px solid var(--pine); border-radius: 10px; background: #f6f9f1;
+  }
+  input, textarea { padding: 8px 10px; width: 100%; }
+  textarea { resize: none; height: 58px; }
+  button { padding: 9px 14px; font-weight: 600; cursor: pointer; background: var(--pine); color: var(--lichen); }
+  button:hover { background: var(--plum); border-color: var(--plum); }
+  button.quiet { background: transparent; color: var(--pine); border-width: 0; padding: 4px 0; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+  button.quiet:hover { color: var(--plum); background: transparent; }
+  :focus-visible { outline: 3px solid var(--plum); outline-offset: 2px; }
+  #talk-note { margin: 0; min-height: 1.2em; font-size: 13px; color: var(--pine-soft); }
+
+  dialog {
+    width: min(640px, 92vw); max-height: 84vh; padding: 28px 30px; border: 3px solid var(--pine);
+    border-radius: 16px; background: var(--lichen); color: var(--pine);
+  }
+  dialog::backdrop { background: rgb(36 56 43 / .45); }
+  dialog h3 { margin: 22px 0 8px; font-size: 18px; }
+  dialog h3:first-of-type { margin-top: 0; }
+  .diary p { font-family: var(--hand); font-size: 21px; line-height: 1.15; margin: 0 0 4px; }
+  .diary small { display: block; margin-bottom: 14px; color: var(--pine-soft); }
+  .memories li { margin-bottom: 6px; line-height: 1.35; }
+  .memories .fade { color: var(--pine-soft); font-size: 12.5px; }
+  pre.character { white-space: pre-wrap; font-family: var(--ui); font-size: 14px; line-height: 1.45; margin: 0; }
+
+  #offline {
+    position: fixed; left: 16px; top: 16px; z-index: 5; padding: 8px 12px; border-radius: 10px;
+    background: var(--pine); color: var(--lichen); font-size: 14px;
+  }
+
+  @media (max-width: 760px) {
+    :root { --journal-w: 0px; }
+    #scene, #labels { inset: 0 0 46vh 0; }
+    #journal { top: auto; left: 0; height: 46vh; width: 100%; border-left: none; border-top: 3px solid var(--pine); padding: 16px; gap: 12px; }
+    h1 { font-size: 26px; }
+    #status { margin-top: 6px; font-size: 16px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .needs span { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div id="scene" aria-label="3D view of Lindenhollow, Otto's town"></div>
+<div id="labels" aria-hidden="true"></div>
+<div id="bubble" hidden></div>
+
+<aside id="journal">
+  <header>
+    <h1>Lindenhollow</h1>
+    <p id="clock">Connecting to the town</p>
+    <p id="status" aria-live="polite">Otto is somewhere nearby.</p>
+  </header>
+
+  <dl class="needs" aria-label="How Otto feels">
+    <dt>Belly</dt><dd><span id="m-belly" style="width:50%"></span></dd>
+    <dt>Energy</dt><dd><span id="m-energy" style="width:50%"></span></dd>
+    <dt>Joy</dt><dd><span id="m-joy" style="width:50%"></span></dd>
+  </dl>
+
+  <section id="feed-wrap">
+    <h2>What happened today</h2>
+    <ol id="feed" aria-live="polite"></ol>
+  </section>
+
+  <form id="talk" autocomplete="off">
+    <input id="name" name="name" placeholder="Your name" maxlength="24" required aria-label="Your name">
+    <textarea id="msg" name="msg" placeholder="Say something to Otto" maxlength="280" required aria-label="Message to Otto"></textarea>
+    <button type="submit">Say it</button>
+    <p id="talk-note" role="status"></p>
+  </form>
+  <button id="open-mind" class="quiet" type="button">Read his diary and memories</button>
+</aside>
+
+<dialog id="mind" aria-labelledby="mind-title">
+  <div id="mind-body"></div>
+  <form method="dialog"><button>Close</button></form>
+</dialog>
+<div id="offline" hidden>The town is not answering. Is the simulation running? Retrying.</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const S = 5;                       // map unit -> scene units
+const $ = (id) => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ------------------------------------------------------------------ scene
+const host = $("scene");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+host.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x9fc4d6, 90, 190);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 500);
+camera.position.set(10, 48, 70);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.44;
+controls.minDistance = 18; controls.maxDistance = 140;
+controls.target.set(8, 0, 12);
+
+const hemi = new THREE.HemisphereLight(0xe8f2ff, 0x5b6e3c, 1.1);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xfff1d6, 2.2);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -70, right: 70, top: 70, bottom: -70, near: 1, far: 260 });
+scene.add(sun, sun.target);
+
+// a seeded random, so the town looks the same on every visit
+let seed = 7;
+const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+
+const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, flatShading: true, ...extra });
+function mesh(geo, material, x = 0, y = 0, z = 0) {
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+
+// ground
+const CENTER = new THREE.Vector3(1.5 * S, 0, 2.5 * S);
+{
+  const geo = new THREE.CircleGeometry(78, 64);
+  geo.rotateX(-Math.PI / 2);
+  const colors = [];
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const c = new THREE.Color(0x7d9a55).offsetHSL(0, 0, (rnd() - 0.5) * 0.05);
+    colors.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+  const ground = mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), CENTER.x, 0, CENTER.z);
+  ground.castShadow = false;
+  scene.add(ground);
+}
+
+const PLACE_BUILDERS = {
+  home(g) {
+    g.add(mesh(new THREE.SphereGeometry(4.2, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mat(0x6f8a45), 0, 0, 0));
+    const door = mesh(new THREE.CircleGeometry(1.3, 16), mat(0x6b3f26), 0, 1.2, 4.0);
+    door.rotation.x = -0.15; g.add(door);
+    g.add(mesh(new THREE.CylinderGeometry(0.9, 1.3, 9, 8), mat(0x6b4a33), -1.5, 4.5, -2));
+    for (const [x, y, z, r] of [[-1.5, 10, -2, 4.4], [1.5, 9, -1, 3.2], [-4, 8.7, -2.5, 3], [-1, 11.5, -4, 3]])
+      g.add(mesh(new THREE.IcosahedronGeometry(r, 0), mat(0x4f7d3a), x, y, z));
+    g.userData.window = mesh(new THREE.CircleGeometry(0.45, 12), mat(0x333322, { emissive: 0xffc86b, emissiveIntensity: 0 }), 1.8, 2.2, 3.55);
+    g.userData.window.rotation.y = 0.4; g.add(g.userData.window);
+  },
+  bakery(g) {
+    g.add(mesh(new THREE.BoxGeometry(6, 4, 5), mat(0xe9cfa6), 0, 2, 0));
+    const roof = mesh(new THREE.ConeGeometry(5, 3.2, 4), mat(0x7a3b62), 0, 5.6, 0);
+    roof.rotation.y = Math.PI / 4; g.add(roof);
+    g.add(mesh(new THREE.BoxGeometry(0.9, 2.4, 0.9), mat(0x9c6b4b), 1.6, 6.4, -1));
+    g.userData.window = mesh(new THREE.PlaneGeometry(2, 1.3), mat(0x333322, { emissive: 0xffc86b, emissiveIntensity: 0 }), -1.2, 2.3, 2.51);
+    g.add(g.userData.window);
+    g.add(mesh(new THREE.PlaneGeometry(1.2, 2.2), mat(0x6b3f26), 1.4, 1.1, 2.52));
+  },
+  square(g) {
+    g.add(mesh(new THREE.CylinderGeometry(3, 3.3, 1, 16), mat(0xb9b6a8), 0, 0.5, 0));
+    const water = mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.2, 16), mat(0x8db8cc, { roughness: 0.2 }), 0, 1, 0);
+    water.castShadow = false; g.add(water);
+    g.add(mesh(new THREE.CylinderGeometry(0.35, 0.5, 2.6, 8), mat(0xb9b6a8), 0, 2, 0));
+    for (const a of [0, 2.1, 4.2]) {
+      const b = mesh(new THREE.BoxGeometry(2.6, 0.35, 0.8), mat(0x8a5a3b), Math.cos(a) * 6, 0.9, Math.sin(a) * 6);
+      b.rotation.y = -a + Math.PI / 2; g.add(b);
+    }
+  },
+  studio(g) {
+    g.add(mesh(new THREE.BoxGeometry(4.6, 3.4, 4.2), mat(0xa9cdb9), 0, 1.7, 0));
+    const roof = mesh(new THREE.BoxGeometry(5.4, 0.4, 5), mat(0x24382b), 0, 3.8, 0);
+    roof.rotation.z = 0.18; g.add(roof);
+    g.add(mesh(new THREE.BoxGeometry(0.15, 2.6, 0.15), mat(0x8a5a3b), 3.4, 1.3, 1.6));
+    g.add(mesh(new THREE.BoxGeometry(1.6, 1.2, 0.1), mat(0xfffdf6), 3.4, 2.2, 1.7));
+    g.userData.window = mesh(new THREE.PlaneGeometry(1.6, 1.2), mat(0x333322, { emissive: 0xffc86b, emissiveIntensity: 0 }), -0.8, 2, 2.11);
+    g.add(g.userData.window);
+  },
+  pond(g) {
+    const water = mesh(new THREE.CircleGeometry(6, 24), mat(0x6fa3bd, { roughness: 0.15, metalness: 0.1 }), 0, 0.06, 0);
+    water.rotation.x = -Math.PI / 2; water.scale.set(1.3, 1, 1); water.castShadow = false; g.add(water);
+    for (let i = 0; i < 18; i++) {
+      const a = rnd() * Math.PI * 2;
+      g.add(mesh(new THREE.CylinderGeometry(0.06, 0.1, 1.4 + rnd() * 1.4, 4), mat(0x5a7a35),
+        Math.cos(a) * 7.6, 0.8, Math.sin(a) * 5.8));
+    }
+    g.userData.ducks = [];
+    for (let i = 0; i < 3; i++) {
+      const d = new THREE.Group();
+      d.add(mesh(new THREE.SphereGeometry(0.55, 8, 6), mat(0xf2f0e6), 0, 0, 0));
+      d.add(mesh(new THREE.SphereGeometry(0.32, 8, 6), mat(0x3f6b3a), 0.45, 0.45, 0));
+      d.add(mesh(new THREE.ConeGeometry(0.12, 0.35, 4), mat(0xe3a83a), 0.85, 0.42, 0));
+      d.children[2].rotation.z = -Math.PI / 2;
+      d.position.y = 0.3; g.add(d); g.userData.ducks.push(d);
+    }
+  },
+  library(g) {
+    g.add(mesh(new THREE.BoxGeometry(7, 5.5, 5), mat(0xc7c1b0), 0, 2.75, 0));
+    const ped = mesh(new THREE.CylinderGeometry(0, 4.4, 2, 3), mat(0x7a6f5c), 0, 6.5, 0);
+    ped.rotation.y = Math.PI / 2; ped.scale.set(1.15, 1, 0.75); g.add(ped);
+    for (const x of [-2.6, -0.9, 0.9, 2.6]) g.add(mesh(new THREE.CylinderGeometry(0.3, 0.3, 5, 8), mat(0xe6e1d3), x, 2.5, 2.9));
+    g.userData.window = mesh(new THREE.PlaneGeometry(4, 1.2), mat(0x333322, { emissive: 0xffc86b, emissiveIntensity: 0 }), 0, 4, 2.52);
+    g.add(g.userData.window);
+  },
+};
+
+const places = {};          // name -> { group, data }
+const labelEls = {};
+function buildPlaces(data) {
+  for (const [name, p] of Object.entries(data)) {
+    if (places[name]) continue;
+    const g = new THREE.Group();
+    g.position.set(p.pos[0] * S, 0, p.pos[1] * S);
+    (PLACE_BUILDERS[name] || PLACE_BUILDERS.square)(g);
+    scene.add(g);
+    places[name] = { group: g, data: p };
+    const el = document.createElement("div");
+    el.className = "place-label"; el.textContent = name[0].toUpperCase() + name.slice(1);
+    $("labels").appendChild(el); labelEls[name] = el;
+    // a path from the square to every place
+    if (name !== "square" && data.square) {
+      const a = new THREE.Vector3(data.square.pos[0] * S, 0.04, data.square.pos[1] * S);
+      const b = g.position.clone().setY(0.04);
+      const len = a.distanceTo(b);
+      const path = new THREE.Mesh(new THREE.PlaneGeometry(2.2, len), mat(0xcbb58a));
+      path.rotation.x = -Math.PI / 2;
+      // plane runs along local Y; after rotation.x = -90deg local Y points to world -Z
+      path.rotation.z = Math.atan2(-(b.x - a.x), -(b.z - a.z));
+      path.position.copy(a.clone().lerp(b, 0.5));
+      path.receiveShadow = true;
+      scene.add(path);
+    }
+  }
+  // trees, kept away from places and paths
+  for (let i = 0; i < 70; i++) {
+    const r = 18 + rnd() * 55, a = rnd() * Math.PI * 2;
+    const x = CENTER.x + Math.cos(a) * r, z = CENTER.z + Math.sin(a) * r;
+    if (Object.values(data).some(p => Math.hypot(p.pos[0] * S - x, p.pos[1] * S - z) < 11)) continue;
+    const t = new THREE.Group();
+    const h = 2 + rnd() * 2;
+    t.add(mesh(new THREE.CylinderGeometry(0.35, 0.5, h, 6), mat(0x6b4a33), 0, h / 2, 0));
+    t.add(mesh(new THREE.ConeGeometry(1.8 + rnd(), 4 + rnd() * 3, 7), mat(rnd() > 0.5 ? 0x3f6b3a : 0x4f7d3a), 0, h + 2, 0));
+    t.position.set(x, 0, z);
+    scene.add(t);
+  }
+}
+
+// ------------------------------------------------------------------ Otto the hedgehog
+const otto = new THREE.Group();
+const body = new THREE.Group();
+otto.add(body);
+{
+  const skin = mat(0xd9b48c), spineMat = mat(0x5a3e2b), dark = mat(0x1d1a17);
+  const torso = mesh(new THREE.SphereGeometry(1.4, 16, 12), skin);
+  torso.scale.set(1.25, 0.9, 1); torso.position.y = 1.25; body.add(torso);
+  // spines on the back half, spread with a golden-angle spiral
+  const spineGeo = new THREE.ConeGeometry(0.17, 0.9, 5);
+  for (let i = 0; i < 110; i++) {
+    const y = 1 - (i / 109) * 1.6, r = Math.sqrt(1 - y * y), th = i * 2.39996;
+    const dir = new THREE.Vector3(Math.cos(th) * r, y, Math.sin(th) * r);
+    if (dir.x > 0.35 || dir.y < -0.35) continue;
+    const s = mesh(spineGeo, spineMat);
+    s.position.set(dir.x * 1.6, 1.25 + dir.y * 1.1, dir.z * 1.25);
+    s.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    body.add(s);
+  }
+  const snout = mesh(new THREE.ConeGeometry(0.55, 1.3, 10), skin);
+  snout.rotation.z = -Math.PI / 2; snout.position.set(2.0, 1.15, 0); body.add(snout);
+  body.add(mesh(new THREE.SphereGeometry(0.2, 8, 6), dark, 2.65, 1.15, 0));
+  for (const z of [-0.42, 0.42]) body.add(mesh(new THREE.SphereGeometry(0.14, 8, 6), dark, 1.5, 1.6, z));
+  for (const [x, z] of [[0.8, 0.6], [0.8, -0.6], [-0.8, 0.6], [-0.8, -0.6]])
+    body.add(mesh(new THREE.SphereGeometry(0.28, 6, 4), skin, x, 0.25, z));
+}
+otto.scale.setScalar(0.9);
+scene.add(otto);
+
+// ------------------------------------------------------------------ sky and time of day
+const SKY = [  // hour, sky color, sun strength
+  [0, 0x1d2742, 0.05], [5, 0x2f3b5e, 0.15], [6.5, 0xe9b38f, 0.9], [9, 0x9fc4d6, 2.2],
+  [16, 0xa7cbe0, 2.2], [19, 0xe7a37f, 0.9], [20.5, 0x46406b, 0.2], [24, 0x1d2742, 0.05],
+];
+const skyColor = new THREE.Color();
+function applyTime(hour) {
+  let i = 0;
+  while (i < SKY.length - 2 && hour >= SKY[i + 1][0]) i++;
+  const [h0, c0, s0] = SKY[i], [h1, c1, s1] = SKY[i + 1];
+  const t = (hour - h0) / (h1 - h0);
+  skyColor.set(c0).lerp(new THREE.Color(c1), t);
+  scene.background = skyColor; scene.fog.color = skyColor;
+  document.body.style.background = "#" + skyColor.getHexString();
+  const strength = s0 + (s1 - s0) * t;
+  sun.intensity = strength;
+  hemi.intensity = 0.35 + strength * 0.35;
+  const a = ((hour - 6) / 12) * Math.PI;   // sunrise east, sunset west
+  sun.position.set(CENTER.x + Math.cos(a) * 80, 20 + Math.max(0, Math.sin(a)) * 70, CENTER.z + 30);
+  sun.target.position.copy(CENTER);
+  stars.material.opacity = Math.max(0, 1 - strength * 2);
+}
+const stars = (() => {
+  const g = new THREE.BufferGeometry(), p = [];
+  for (let i = 0; i < 400; i++) {
+    const a = rnd() * Math.PI * 2, e = 0.15 + rnd() * 1.2;
+    p.push(Math.cos(a) * Math.cos(e) * 220, Math.sin(e) * 220, Math.sin(a) * Math.cos(e) * 220);
+  }
+  g.setAttribute("position", new THREE.Float32BufferAttribute(p, 3));
+  const s = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfffbe8, size: 1.3, transparent: true, opacity: 0, fog: false }));
+  scene.add(s); return s;
+})();
+
+// ------------------------------------------------------------------ live state
+let state = null;
+const target = new THREE.Vector3(), lastPos = new THREE.Vector3();
+let heading = 0, follow = true;
+controls.addEventListener("start", () => { follow = false; clearTimeout(followTimer); });
+let followTimer;
+controls.addEventListener("end", () => { followTimer = setTimeout(() => (follow = true), 12000); });
+
+const VERB = {
+  walk_to: (a) => `walking to the <strong>${a.target}</strong>`,
+  eat: () => `eating at the <strong>${state.place}</strong>`,
+  sleep: () => `asleep at <strong>home</strong>`,
+  draw: (a) => `drawing <strong>${esc(a.target || "something")}</strong>`,
+  read: (a) => `reading ${a.target ? "about <strong>" + esc(a.target) + "</strong>" : "a picture book"}`,
+  talk: (a) => `talking with <strong>${esc(a.target)}</strong>`,
+  rest: () => `resting at the <strong>${state.place}</strong>`,
+};
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+function onState(s) {
+  state = s;
+  const [d, hm] = s.clock.split(", ");
+  $("clock").textContent = `${d}, ${hm} in the ${s.period}`;
+  let doing;
+  if (s.dreaming) doing = "asleep, sorting through his day";
+  else if (s.thinking) doing = "stopping to think";
+  else if (s.activity) doing = (VERB[s.activity.move] || (() => s.activity.move))(s.activity);
+  else doing = `at the <strong>${s.place}</strong>`;
+  $("status").innerHTML = `Otto is ${doing}.`;
+  $("m-belly").style.width = `${100 - s.hunger}%`;
+  $("m-energy").style.width = `${s.energy}%`;
+  $("m-joy").style.width = `${s.joy}%`;
+  target.set(s.pos[0] * S + 2.5, 0, s.pos[1] * S + 5.5);   // stand in front of the place
+  for (const [name, p] of Object.entries(places)) {
+    const open = s.open[name];
+    labelEls[name].classList.toggle("closed", !open);
+    labelEls[name].textContent = name[0].toUpperCase() + name.slice(1) + (p.data.open && !open ? " (closed)" : "");
+    if (p.group.userData.window) {
+      const lit = s.period === "night" || s.period === "evening";
+      p.group.userData.window.material.emissiveIntensity = lit && (open || name === "home" && s.place === "home") ? 1.4 : 0;
+    }
+  }
+  applyTime(s.hour);
+  updateBubble();
+}
+
+// speech bubble
+let sayText = "", sayUntil = 0;
+function updateBubble() {
+  const b = $("bubble");
+  b.className = "";
+  if (performance.now() < sayUntil) { b.textContent = sayText; }
+  else if (state?.dreaming || state?.activity?.move === "sleep") { b.textContent = "z z z"; b.className = "sleeping"; }
+  else if (state?.thinking) { b.textContent = "…"; b.className = "thinking"; }
+  else { b.hidden = true; return; }
+  b.hidden = false;
+}
+
+// feed
+const SKIP = /^(started |→ )/;
+function addLog(item, scroll = true) {
+  if (SKIP.test(item.text) || (item.kind === "plan")) return;
+  const li = document.createElement("li");
+  const time = document.createElement("time");
+  time.textContent = item.clock.split(", ")[1];
+  const p = document.createElement("div");
+  p.className = item.kind;
+  p.textContent = item.text.replace(/\s+\(\d+ tok in [\d.]+s\)$/, "").replace(/^💭 /, "");
+  li.append(time, p);
+  const feed = $("feed");
+  feed.appendChild(li);
+  while (feed.children.length > 80) feed.firstChild.remove();
+  if (scroll) feed.scrollTop = feed.scrollHeight;
+  if (item.kind === "say" && scroll) {          // only fresh words, not the history replay
+    sayText = item.text.replace(/^Otto: "|"$/g, "");
+    sayUntil = performance.now() + 4000 + sayText.length * 60;
+    updateBubble();
+  }
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.onopen = () => ($("offline").hidden = true);
+  es.onerror = () => ($("offline").hidden = false);
+  es.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === "hello") {
+      buildPlaces(msg.places);
+      $("feed").replaceChildren();
+      msg.feed.forEach(i => addLog(i, false));
+      $("feed").scrollTop = $("feed").scrollHeight;
+    } else if (msg.type === "state") onState(msg);
+    else if (msg.type === "log") addLog(msg);
+  };
+}
+connect();
+
+// talking to Otto
+$("name").value = localStorage.getItem("visitor-name") || "";
+$("talk").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = $("name").value.trim(), text = $("msg").value.trim();
+  if (!name || !text) return;
+  localStorage.setItem("visitor-name", name);
+  $("talk-note").textContent = "Sending…";
+  try {
+    const r = await fetch("/say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, text }) });
+    if (r.ok) {
+      $("msg").value = "";
+      $("talk-note").textContent = state?.activity?.move === "sleep" ? "Otto is asleep. He will find your note in the morning." : "Otto heard you. His answer takes a few seconds.";
+    } else $("talk-note").textContent = await r.text();
+  } catch { $("talk-note").textContent = "Could not reach the town. Is the simulation running?"; }
+});
+$("msg").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("talk").requestSubmit(); }
+});
+
+// his mind
+$("open-mind").addEventListener("click", async () => {
+  const body = $("mind-body");
+  body.innerHTML = "<p>Opening his diary…</p>";
+  $("mind").showModal();
+  try {
+    const m = await (await fetch("/api/mind")).json();
+    const diary = m.diary.length
+      ? m.diary.slice().reverse().map(d => `<p>${esc(d.text)}</p><small>${esc(d.when)}</small>`).join("")
+      : "<p>Nothing yet. Otto writes in his diary when he falls asleep.</p>";
+    const mems = m.memories.length
+      ? "<ul class='memories'>" + m.memories.map(x => `<li>${esc(x.text)} <span class="fade">${x.strength <= 2 ? "fading" : ""}</span></li>`).join("") + "</ul>"
+      : "<p>He has not kept any memories yet.</p>";
+    body.innerHTML = `<h3 id="mind-title">Diary</h3><div class="diary">${diary}</div>
+      <h3>What he remembers</h3>${mems}
+      <h3>Who he is</h3><pre class="character">${esc(m.character.replace(/<!--.*?-->\n?/g, ""))}</pre>`;
+  } catch { body.innerHTML = "<p>Could not open his diary. Is the simulation running?</p>"; }
+});
+
+// ------------------------------------------------------------------ render loop
+const v = new THREE.Vector3();
+function resize() {
+  const w = host.clientWidth, h = host.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+const clockT = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clockT.getDelta(), 0.1), t = clockT.elapsedTime;
+  lastPos.copy(otto.position);
+  otto.position.lerp(target, 1 - Math.exp(-dt * 3));
+  const moved = lastPos.distanceTo(otto.position);
+  if (moved > 0.01) heading = Math.atan2(-(otto.position.z - lastPos.z), otto.position.x - lastPos.x);
+  otto.rotation.y += (heading - otto.rotation.y) * (1 - Math.exp(-dt * 6));
+
+  const move = state?.activity?.move;
+  const asleep = move === "sleep" || state?.dreaming;
+  const walking = move === "walk_to" && !state?.thinking;
+  body.position.y = walking && !reduceMotion ? Math.abs(Math.sin(t * 9)) * 0.35 : 0;
+  body.scale.y += ((asleep ? 0.75 : 1) - body.scale.y) * 0.1;
+  body.rotation.z = move === "draw" && !reduceMotion ? Math.sin(t * 2) * 0.06 : move === "read" ? -0.12 : 0;
+
+  if (places.pond && !reduceMotion) places.pond.group.userData.ducks.forEach((d, i) => {
+    const a = t * 0.15 + i * 2.1;
+    d.position.x = Math.cos(a) * (3 + i); d.position.z = Math.sin(a) * (2 + i * 0.6);
+    d.rotation.y = -a - Math.PI / 2;
+  });
+
+  if (follow) controls.target.lerp(otto.position, 1 - Math.exp(-dt * 1.2));
+  controls.update();
+  renderer.render(scene, camera);
+
+  // labels and bubble follow the 3D scene
+  const rect = host.getBoundingClientRect();
+  for (const [name, p] of Object.entries(places)) {
+    v.set(p.group.position.x, 11, p.group.position.z).project(camera);
+    const el = labelEls[name];
+    el.style.display = v.z > 1 ? "none" : "";
+    el.style.left = `${(v.x * 0.5 + 0.5) * rect.width}px`;
+    el.style.top = `${(-v.y * 0.5 + 0.5) * rect.height}px`;
+  }
+  const b = $("bubble");
+  if (!b.hidden) {
+    v.copy(otto.position).setY(3.6).project(camera);
+    b.style.left = `${rect.left + (v.x * 0.5 + 0.5) * rect.width}px`;
+    b.style.top = `${rect.top + (-v.y * 0.5 + 0.5) * rect.height}px`;
+  }
+});
+</script>
+</body>
+</html>
