@@ -1,0 +1,279 @@
+"""Run Lindenhollow.
+
+    python -m sim.run                  # live: 1 game minute per real second, web view on :8765
+    python -m sim.run --scale 2        # live, 2 game minutes per real second
+    python -m sim.run --no-llm         # instincts only, no model
+    python -m sim.run --test 1440      # simulate one game day as fast as possible
+    python -m sim.run --reset          # start the world (and Otto's memory) from scratch
+
+While live, type in the terminal to talk to Otto:   Ana: hi Otto!
+Commands: /state  /quit          Or open http://127.0.0.1:8765
+"""
+import argparse
+import asyncio
+import collections
+import os
+import shutil
+import sys
+import threading
+
+from . import mind
+from .memory import Memory
+from .mind import MODEL, consolidate, decide, fallback, perceive
+from .world import World, clock, period
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.environ.get("OTTO_DATA") or os.path.join(ROOT, "data")
+TEMPLATE = os.path.join(ROOT, "sim", "character.md")
+
+C = {"time": "\033[90m", "event": "\033[36m", "say": "\033[1;33m", "thought": "\033[35m",
+     "plan": "\033[35m", "visitor": "\033[1;32m", "warn": "\033[31m", "night": "\033[34m", "end": "\033[0m"}
+
+
+async def in_daemon_thread(fn, *args):
+    """Like asyncio.to_thread, but the thread never blocks the program from exiting."""
+    loop = asyncio.get_running_loop()
+    fut = loop.create_future()
+
+    def run():
+        try:
+            res, err = fn(*args), None
+        except Exception as e:
+            res, err = None, e
+        try:
+            loop.call_soon_threadsafe(
+                lambda: fut.done() or (fut.set_exception(err) if err else fut.set_result(res)))
+        except RuntimeError:
+            pass  # loop already closed: program is quitting
+
+    threading.Thread(target=run, daemon=True).start()
+    return await fut
+
+
+class Runner:
+    def __init__(self, args):
+        os.makedirs(DATA, exist_ok=True)
+        mind.CHARACTER = os.path.join(DATA, "character.md")   # Otto's own, editable copy
+        if not os.path.exists(mind.CHARACTER):
+            shutil.copy(TEMPLATE, mind.CHARACTER)
+        self.state_path = os.path.join(DATA, "state.json")
+        self.w = World.load(self.state_path)
+        self.mem = Memory(os.path.join(DATA, "memory.db"))
+        self.no_llm = args.no_llm
+        self.background = False       # live mode: think without stopping the clock
+        self.thinking = False
+        self.reviewing = False        # nightly look back on the day
+        self.want_review = False
+        self.inbox: list[tuple[str, str]] = []
+        self.refusals = 0
+        self.feed = collections.deque(maxlen=80)
+        self.listeners: list = []     # callables(dict): the web view
+        self.tasks: set[asyncio.Task] = set()
+
+    # ---- output ----
+    def emit(self, kind: str, text: str) -> None:
+        w = self.w
+        print(f"{C['time']}[{clock(w.minutes)}]{C['end']} {C.get(kind, '')}{text}{C['end']}", flush=True)
+        item = {"type": "log", "kind": kind, "text": text, "clock": clock(w.minutes)}
+        self.feed.append(item)
+        for fn in self.listeners:
+            fn(item)
+
+    def broadcast_state(self) -> None:
+        if not self.listeners:
+            return
+        snap = dict(self.w.snapshot(), type="state", thinking=self.thinking, dreaming=self.reviewing)
+        for fn in self.listeners:
+            fn(snap)
+
+    def record(self, event: str) -> None:
+        kind = "warn" if event.startswith(("REFUSED", "NEED")) else "event"
+        self.emit(kind, event)
+        if event.startswith("started sleep") and period(self.w.minutes) in ("night", "evening"):
+            self.want_review = True
+        if not event.startswith("started"):
+            self.mem.log(self.w.minutes, "event", event)
+
+    def spawn(self, coro) -> None:
+        t = asyncio.create_task(coro)
+        self.tasks.add(t)
+        t.add_done_callback(self._task_done)
+
+    def _task_done(self, t: asyncio.Task) -> None:
+        self.tasks.discard(t)
+        if not t.cancelled() and t.exception():
+            self.emit("warn", f"background task crashed: {t.exception()!r}")
+
+    # ---- mind ----
+    async def think(self, trigger: str, speakers: list[str] = ()) -> None:
+        w, mem = self.w, self.mem
+        self.thinking = True
+        try:
+            if self.no_llm or self.refusals >= 2:
+                plan = fallback(w, speakers)
+            else:
+                prompt = perceive(w, mem, trigger)           # reads the live world: main thread
+                query = f"{trigger} At the {w.place}. {' '.join(w.here())}"
+                plan = await in_daemon_thread(decide, prompt, mem, w.minutes, query)
+                if "_error" in plan:
+                    self.emit("warn", f"mind unavailable ({plan['_error']}), using instinct")
+                    plan = fallback(w, speakers)
+            for name in speakers:               # visitors wait for the answer, however long it took
+                w.visitors[name] = w.minutes
+            if plan.get("thought") and plan["thought"] != "(instinct)":
+                self.emit("thought", f"💭 {plan['thought']}  ({plan.get('_stats', '')})")
+            if plan.get("say"):
+                self.emit("say", f'Otto: "{plan["say"]}"')
+                mem.log(w.minutes, "said", f'you said: "{plan["say"]}"')
+            for m in plan["moves"]:
+                self.emit("plan", f"→ {m['move']}({m.get('target', '')}) because {m.get('reason', '')}")
+            for e in w.plan(plan["moves"]):
+                self.record(e)
+            self.refusals = self.refusals + 1 if not w.activity else 0
+        finally:
+            self.thinking = False
+
+    async def start_thinking(self, trigger: str, speakers: list[str] = ()) -> None:
+        if not self.background:
+            await self.think(trigger, speakers)
+            return
+        self.thinking = True                    # set now, so the next tick doesn't start a second one
+        self.spawn(self.think(trigger, speakers))
+
+    # ---- sleep: look back on the day ----
+    async def review_day(self) -> None:
+        self.reviewing = True
+        try:
+            self.emit("night", "🌙 Otto drifts off and looks back on his day...")
+            if self.no_llm:
+                self.mem.set_meta("consolidated_to", str(self.mem.events_since_last_sleep()[0]))
+                return
+            try:
+                r = await in_daemon_thread(consolidate, self.mem, self.w.minutes)
+            except Exception as e:
+                self.emit("warn", f"could not review the day ({type(e).__name__}: {e})")
+                return
+            if r.get("diary"):
+                self.emit("night", f"📔 Diary: {r['diary']}")
+            for k in r.get("kept", []):
+                self.emit("night", f"🧠 keeps ({k.get('importance')}): {k['text']}")
+            for f in r.get("forgot", []):
+                self.emit("night", f"🍂 forgets: {f}")
+            if r.get("change"):
+                self.emit("night", f"🌱 changed: {r['change']}")
+        finally:
+            self.reviewing = False
+
+    # ---- one tick ----
+    async def tick(self, dt: float) -> None:
+        w = self.w
+        events = w.step(dt, hold=self.thinking)
+        for e in events:
+            self.record(e)
+        self.broadcast_state()
+
+        if self.want_review and not self.reviewing and w.asleep:
+            self.want_review = False
+            if self.background:
+                self.reviewing = True
+                self.spawn(self.review_day())
+            else:
+                await self.review_day()
+
+        if not self.thinking:
+            if self.inbox and not w.asleep:
+                msgs, self.inbox = self.inbox, []
+                trigger = "; ".join(f'{n} said to you: "{t}"' for n, t in msgs)
+                trigger += ("\nThey are standing in front of you, waiting. Answer them in 'say', "
+                            "in your own words, then decide what to do.")
+                await self.start_thinking(trigger, [n for n, _ in msgs])
+            elif any(e.startswith("NEED") for e in events) and not w.asleep:
+                await self.start_thinking(" / ".join(events))
+            elif not w.activity and not w.queue:
+                await self.start_thinking(" / ".join(events) or "You have nothing to do right now.")
+        w.save(self.state_path)
+
+    def visitor_says(self, name: str, text: str) -> None:
+        w = self.w
+        w.visitors[name] = w.minutes
+        self.mem.visitor_spoke(name, w.minutes, text)
+        self.emit("visitor", f'{name}: "{text}"')
+        if w.asleep:
+            self.mem.log(w.minutes, "note", f'{name} came by while you were asleep and said: "{text}"')
+            self.emit("event", "(Otto is asleep. The message is left as a note.)")
+        else:
+            self.inbox.append((name, text))
+
+
+async def live(r: Runner, scale: float, port: int | None) -> None:
+    loop = asyncio.get_running_loop()
+    lines: asyncio.Queue[str] = asyncio.Queue()
+
+    def reader():
+        for line in sys.stdin:
+            loop.call_soon_threadsafe(lines.put_nowait, line.strip())
+
+    threading.Thread(target=reader, daemon=True).start()
+    r.background = True
+    if port:
+        from .web import Web
+        await Web(r, port).start()
+        r.emit("event", f"Web view: http://127.0.0.1:{port}")
+    r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else MODEL}. "
+                    f"Speed: {scale} game min / real s. Type 'Name: message' to talk.")
+    step = 0.5
+    while True:
+        while not lines.empty():
+            line = lines.get_nowait()
+            if line == "/quit":
+                r.w.save(r.state_path)
+                return
+            if line == "/state":
+                w = r.w
+                r.emit("event", f"at {w.place} | {w.feeling()} | doing {w.activity} | "
+                                f"queue {len(w.queue)} | drawings {len(w.drawings)}")
+            elif ":" in line:
+                name, text = line.split(":", 1)
+                if name.strip() and text.strip():
+                    r.visitor_says(name.strip(), text.strip())
+        await r.tick(scale * step)
+        await asyncio.sleep(step)
+
+
+async def test(r: Runner, minutes: int, visits: dict[int, tuple[str, str]]) -> None:
+    r.emit("event", f"Test run: {minutes} game minutes, mind: {'instinct' if r.no_llm else MODEL}")
+    for i in range(minutes):
+        if i in visits:
+            r.visitor_says(*visits[i])
+        await r.tick(1)
+    w = r.w
+    r.emit("event", f"END at {w.place} | {w.feeling()} | drawings: {len(w.drawings)}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--scale", type=float, default=1.0, help="game minutes per real second")
+    p.add_argument("--port", type=int, default=8765, help="web view port (0 = off)")
+    p.add_argument("--no-llm", action="store_true")
+    p.add_argument("--test", type=int, metavar="MINUTES")
+    p.add_argument("--reset", action="store_true", help="start the world from scratch")
+    args = p.parse_args()
+    if args.reset:
+        for f in ("state.json", "memory.db", "character.md"):
+            path = os.path.join(DATA, f)
+            if os.path.exists(path):
+                os.remove(path)
+    r = Runner(args)
+    try:
+        if args.test:
+            visits = {30: ("Ana", "Hi Otto! What are you drawing today?"),
+                      1440 + 120: ("Ana", "Hello again Otto! Do you remember me?")}
+            asyncio.run(test(r, args.test, visits))
+        else:
+            asyncio.run(live(r, args.scale, args.port or None))
+    except KeyboardInterrupt:
+        r.w.save(r.state_path)
+
+
+if __name__ == "__main__":
+    main()
