@@ -3,6 +3,7 @@
 GET  /             -> web/index.html (and other files from web/)
 GET  /events       -> Server-Sent Events: world state every tick + log lines
 POST /say          -> {"name": "...", "text": "..."}: a visitor talks to Otto
+POST /speed        -> {"scale": 5}: how fast game time runs
 GET  /api/mind     -> character sheet, diary, memories (read only)
 
 Listens on 127.0.0.1 only.
@@ -63,6 +64,8 @@ class Web:
             if method == "POST" and path == "/say":
                 peer = writer.get_extra_info("peername", ("?",))[0]
                 await self.say(writer, body, peer)
+            elif method == "POST" and path == "/speed":
+                await self.speed(writer, body)
             elif method == "GET" and path == "/api/mind":
                 await self.mind(writer)
             elif method == "GET":
@@ -115,6 +118,15 @@ class Web:
             return
         self.last_say[peer] = now
         self.r.visitor_says(name, text)
+        await self.send(writer, 204, b"")
+
+    async def speed(self, writer, body: bytes) -> None:
+        try:
+            scale = float(json.loads(body or b"{}").get("scale"))
+        except (ValueError, TypeError, AttributeError):
+            await self.send(writer, 400, b"need a number")
+            return
+        self.r.set_speed(scale)
         await self.send(writer, 204, b"")
 
     async def mind(self, writer) -> None:

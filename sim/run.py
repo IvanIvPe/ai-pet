@@ -1,13 +1,13 @@
 """Run Lindenhollow.
 
     python -m sim.run                  # live: 1 game minute per real second, web view on :8765
-    python -m sim.run --scale 2        # live, 2 game minutes per real second
+    python -m sim.run --scale 5        # live, 5 game minutes per real second (change live with /speed)
     python -m sim.run --no-llm         # instincts only, no model
     python -m sim.run --test 1440      # simulate one game day as fast as possible
     python -m sim.run --reset          # start the world (and Otto's memory) from scratch
 
 While live, type in the terminal to talk to Otto:   Ana: hi Otto!
-Commands: /state  /quit          Or open http://127.0.0.1:8765
+Commands: /state  /speed N  /quit          Or open http://127.0.0.1:8765
 """
 import argparse
 import asyncio
@@ -25,6 +25,9 @@ from .world import World, clock, period
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("OTTO_DATA") or os.path.join(ROOT, "data")
 TEMPLATE = os.path.join(ROOT, "sim", "character.md")
+
+NIGHT_BOOST = 6      # nights pass this much faster once he is asleep
+MAX_SCALE = 30
 
 C = {"time": "\033[90m", "event": "\033[36m", "say": "\033[1;33m", "thought": "\033[35m",
      "plan": "\033[35m", "visitor": "\033[1;32m", "warn": "\033[31m", "night": "\033[34m", "end": "\033[0m"}
@@ -69,6 +72,23 @@ class Runner:
         self.feed = collections.deque(maxlen=80)
         self.listeners: list = []     # callables(dict): the web view
         self.tasks: set[asyncio.Task] = set()
+        self.scale = args.scale       # game minutes per real second while Otto is busy
+
+    def game_minutes(self, real_seconds: float) -> float:
+        """Smart time: full speed while busy, slow while thinking, fast through the night."""
+        if self.thinking:
+            rate = min(self.scale, 1.0)          # don't lose hours waiting for the model
+        elif self.reviewing:
+            rate = min(self.scale, 2.0)          # let him finish looking back on his day
+        elif self.w.asleep:
+            rate = self.scale * NIGHT_BOOST
+        else:
+            rate = self.scale
+        return rate * real_seconds
+
+    def set_speed(self, scale: float) -> None:
+        self.scale = max(0.5, min(float(scale), MAX_SCALE))
+        self.emit("event", f"Speed set to {self.scale:g} game min / real s")
 
     # ---- output ----
     def emit(self, kind: str, text: str) -> None:
@@ -82,7 +102,8 @@ class Runner:
     def broadcast_state(self) -> None:
         if not self.listeners:
             return
-        snap = dict(self.w.snapshot(), type="state", thinking=self.thinking, dreaming=self.reviewing)
+        snap = dict(self.w.snapshot(), type="state", thinking=self.thinking,
+                    dreaming=self.reviewing, scale=self.scale)
         for fn in self.listeners:
             fn(snap)
 
@@ -205,7 +226,7 @@ class Runner:
             self.inbox.append((name, text))
 
 
-async def live(r: Runner, scale: float, port: int | None) -> None:
+async def live(r: Runner, port: int | None) -> None:
     loop = asyncio.get_running_loop()
     lines: asyncio.Queue[str] = asyncio.Queue()
 
@@ -220,7 +241,7 @@ async def live(r: Runner, scale: float, port: int | None) -> None:
         await Web(r, port).start()
         r.emit("event", f"Web view: http://127.0.0.1:{port}")
     r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else MODEL}. "
-                    f"Speed: {scale} game min / real s. Type 'Name: message' to talk.")
+                    f"Speed: {r.scale:g} game min / real s. Type 'Name: message' to talk.")
     step = 0.5
     while True:
         while not lines.empty():
@@ -228,6 +249,12 @@ async def live(r: Runner, scale: float, port: int | None) -> None:
             if line == "/quit":
                 r.w.save(r.state_path)
                 return
+            if line.startswith("/speed"):
+                try:
+                    r.set_speed(float(line.split()[1]))
+                except (IndexError, ValueError):
+                    r.emit("warn", "usage: /speed 5")
+                continue
             if line == "/state":
                 w = r.w
                 r.emit("event", f"at {w.place} | {w.feeling()} | doing {w.activity} | "
@@ -236,7 +263,7 @@ async def live(r: Runner, scale: float, port: int | None) -> None:
                 name, text = line.split(":", 1)
                 if name.strip() and text.strip():
                     r.visitor_says(name.strip(), text.strip())
-        await r.tick(scale * step)
+        await r.tick(r.game_minutes(step))
         await asyncio.sleep(step)
 
 
@@ -252,7 +279,7 @@ async def test(r: Runner, minutes: int, visits: dict[int, tuple[str, str]]) -> N
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--scale", type=float, default=1.0, help="game minutes per real second")
+    p.add_argument("--scale", type=float, default=5.0, help="game minutes per real second while Otto is busy")
     p.add_argument("--port", type=int, default=8765, help="web view port (0 = off)")
     p.add_argument("--no-llm", action="store_true")
     p.add_argument("--test", type=int, metavar="MINUTES")
@@ -270,7 +297,7 @@ def main() -> None:
                       1440 + 120: ("Ana", "Hello again Otto! Do you remember me?")}
             asyncio.run(test(r, args.test, visits))
         else:
-            asyncio.run(live(r, args.scale, args.port or None))
+            asyncio.run(live(r, args.port or None))
     except KeyboardInterrupt:
         r.w.save(r.state_path)
 

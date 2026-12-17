@@ -61,6 +61,14 @@
   }
   h1 { margin: 0; font-size: 34px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
   #clock { margin: 6px 0 0; font-size: 17px; font-variant-numeric: tabular-nums; color: var(--pine-soft); }
+  .speed { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 14px; color: var(--pine-soft); }
+  .speed span { margin-right: 4px; }
+  .speed button {
+    padding: 3px 9px; font-size: 13.5px; font-weight: 600; border-width: 2px; border-radius: 8px;
+    background: transparent; color: var(--pine); font-variant-numeric: tabular-nums;
+  }
+  .speed button[aria-pressed="true"] { background: var(--pine); color: var(--lichen); }
+  .speed button:hover { background: var(--plum); border-color: var(--plum); color: var(--lichen); }
   #status { margin: 14px 0 0; font-size: 19px; line-height: 1.3; }
   #status strong { color: var(--plum); font-weight: 600; }
 
@@ -136,6 +144,13 @@
   <header>
     <h1>Lindenhollow</h1>
     <p id="clock">Connecting to the town</p>
+    <div class="speed" role="group" aria-label="How fast time passes">
+      <span>Time</span>
+      <button type="button" data-scale="1" aria-pressed="false">1×</button>
+      <button type="button" data-scale="5" aria-pressed="false">5×</button>
+      <button type="button" data-scale="10" aria-pressed="false">10×</button>
+      <button type="button" data-scale="20" aria-pressed="false">20×</button>
+    </div>
     <p id="status" aria-live="polite">Otto is somewhere nearby.</p>
   </header>
 
@@ -426,6 +441,8 @@ function onState(s) {
   else if (s.activity) doing = (VERB[s.activity.move] || (() => s.activity.move))(s.activity);
   else doing = `at the <strong>${s.place}</strong>`;
   $("status").innerHTML = `Otto is ${doing}.`;
+  document.querySelectorAll(".speed button").forEach(b =>
+    b.setAttribute("aria-pressed", String(Number(b.dataset.scale) === s.scale)));
   $("m-belly").style.width = `${100 - s.hunger}%`;
   $("m-energy").style.width = `${s.energy}%`;
   $("m-joy").style.width = `${s.joy}%`;
@@ -493,6 +510,11 @@ function connect() {
   };
 }
 connect();
+
+// how fast time passes (while thinking it always slows to 1x, at night it runs faster)
+document.querySelectorAll(".speed button").forEach(b => b.addEventListener("click", () =>
+  fetch("/speed", { method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ scale: Number(b.dataset.scale) }) })));
 
 // talking to Otto
 $("name").value = localStorage.getItem("visitor-name") || "";

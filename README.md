@@ -42,7 +42,7 @@ Requirements: Python 3.11+, Ollama.
 ```bash
 ollama pull qwen3:8b
 ollama pull nomic-embed-text
-python3 -m sim.run --scale 2
+python3 -m sim.run            # time runs at 5x; change it with the buttons or /speed N
 ```
 
 Open <http://127.0.0.1:8765>, watch Otto and talk to him. You can also type
@@ -50,7 +50,7 @@ Open <http://127.0.0.1:8765>, watch Otto and talk to him. You can also type
 
 | Option | What it does |
 |---|---|
-| `--scale N` | game minutes per real second (1-2 is best with a local model) |
+| `--scale N` | game minutes per real second while Otto is busy (default 5). While he thinks, time slows to 1x so he does not lose hours; asleep, the night runs 6x faster. Change it live with the buttons or `/speed N` |
 | `--no-llm` | instincts only, no model needed |
 | `--test MINUTES` | simulate as fast as possible, with a scripted visitor |
 | `--reset` | start over: new world, empty memory, fresh character |
