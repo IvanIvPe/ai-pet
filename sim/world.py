@@ -114,8 +114,12 @@ class World:
             return "there are no books to read here right now"
         if move == "talk" and target not in self.here():
             return f"{target or 'nobody'} is not here"
-        if move == "continue" and not self.paused:
-            return "you were not interrupted in anything"
+        if move == "continue":
+            if not self.paused:
+                return "you were not interrupted in anything"
+            p = self.paused
+            if p["move"] != "walk_to" and p.get("at") != self.place:
+                return f"you left the {p.get('at')}, so you cannot go back to {p['move']}() here"
         return None
 
     def start(self, move: str, target: str = "", reason: str = "") -> tuple[bool, str]:
@@ -144,7 +148,8 @@ class World:
     def plan(self, moves: list[dict]) -> list[str]:
         """Replace the queue with new moves and start the first one."""
         if self.activity:
-            self.paused = dict(self.activity, then=self.queue)   # remember the rest of the old plan too
+            # remember where it happened and the rest of the old plan too
+            self.paused = dict(self.activity, then=self.queue, at=self.place)
         self.queue = [m for m in moves]
         self.activity = None
         return self._next()
