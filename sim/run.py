@@ -7,7 +7,7 @@
     python -m sim.run --reset          # start the world (and Otto's memory) from scratch
 
 While live, type in the terminal to talk to Otto:   Ana: hi Otto!
-Commands: /state  /speed N  /quit          Or open http://127.0.0.1:8765
+Commands: /state  /speed N  /give NAME  /quit          Or open http://127.0.0.1:8765
 """
 import argparse
 import asyncio
@@ -30,7 +30,7 @@ NIGHT_BOOST = 6      # nights pass this much faster once he is asleep
 MAX_SCALE = 30
 
 C = {"time": "\033[90m", "event": "\033[36m", "say": "\033[1;33m", "thought": "\033[35m",
-     "plan": "\033[35m", "visitor": "\033[1;32m", "warn": "\033[31m", "night": "\033[34m", "end": "\033[0m"}
+     "plan": "\033[35m", "visitor": "\033[1;32m", "warn": "\033[31m", "night": "\033[34m", "goal": "\033[1;34m", "end": "\033[0m"}
 
 
 async def in_daemon_thread(fn, *args):
@@ -108,7 +108,8 @@ class Runner:
             fn(snap)
 
     def record(self, event: str) -> None:
-        kind = "warn" if event.startswith(("REFUSED", "NEED")) else "event"
+        kind = ("goal" if event.startswith("GOAL") else
+                "warn" if event.startswith(("REFUSED", "NEED")) else "event")
         self.emit(kind, event)
         if event.startswith("started sleep") and period(self.w.minutes) in ("night", "evening"):
             self.want_review = True
@@ -170,7 +171,7 @@ class Runner:
                 self.mem.set_meta("consolidated_to", str(self.mem.events_since_last_sleep()[0]))
                 return
             try:
-                r = await in_daemon_thread(consolidate, self.mem, self.w.minutes)
+                r = await in_daemon_thread(consolidate, self.mem, self.w.minutes, self.w)
             except Exception as e:
                 self.emit("warn", f"could not review the day ({type(e).__name__}: {e})")
                 return
@@ -182,6 +183,12 @@ class Runner:
                 self.emit("night", f"🍂 forgets: {f}")
             if r.get("change"):
                 self.emit("night", f"🌱 changed: {r['change']}")
+            g = r.get("new_goal")
+            if g and self.w.goal is None:
+                if self.w.set_goal(g.get("title", ""), g.get("why", ""), g.get("steps", [])):
+                    steps = ", then ".join(f"{s['name']} ({s['place']})" for s in self.w.goal["steps"])
+                    self.emit("goal", f"⭐ New goal: {self.w.goal['title']}. Steps: {steps}")
+                    self.mem.log(self.w.minutes, "goal", f"you decided on a new goal: {self.w.goal['title']}")
         finally:
             self.reviewing = False
 
@@ -214,6 +221,17 @@ class Runner:
                 await self.start_thinking(" / ".join(events) or "You have nothing to do right now.")
         w.save(self.state_path)
 
+    def give_acorn(self, name: str) -> bool:
+        w = self.w
+        if not w.give_acorn(name):
+            return False
+        self.emit("visitor", f"🌰 {name} gave Otto an acorn (he has {w.acorns})")
+        self.mem.log(w.minutes, "gift", f"{name} gave you an acorn")
+        w.visitors[name] = w.minutes
+        if not w.asleep:
+            self.inbox.append((name, "(hands you an acorn as a gift)"))
+        return True
+
     def visitor_says(self, name: str, text: str) -> None:
         w = self.w
         w.visitors[name] = w.minutes
@@ -223,6 +241,7 @@ class Runner:
             self.mem.log(w.minutes, "note", f'{name} came by while you were asleep and said: "{text}"')
             self.emit("event", "(Otto is asleep. The message is left as a note.)")
         else:
+            self.mem.log(w.minutes, "heard", f'{name} said to you: "{text}"')
             self.inbox.append((name, text))
 
 
@@ -238,7 +257,12 @@ async def live(r: Runner, port: int | None) -> None:
     r.background = True
     if port:
         from .web import Web
-        await Web(r, port).start()
+        try:
+            await Web(r, port).start()
+        except OSError:
+            r.emit("warn", f"Port {port} is already in use: is Otto already running in another terminal? "
+                           f"Stop that one with /quit, or start this one with --port {port + 1}.")
+            return
         r.emit("event", f"Web view: http://127.0.0.1:{port}")
     r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else MODEL}. "
                     f"Speed: {r.scale:g} game min / real s. Type 'Name: message' to talk.")
@@ -255,10 +279,15 @@ async def live(r: Runner, port: int | None) -> None:
                 except (IndexError, ValueError):
                     r.emit("warn", "usage: /speed 5")
                 continue
+            if line.startswith("/give"):
+                who = line[5:].strip() or "someone"
+                if not r.give_acorn(who):
+                    r.emit("warn", f"{who} already gave an acorn today")
+                continue
             if line == "/state":
                 w = r.w
                 r.emit("event", f"at {w.place} | {w.feeling()} | doing {w.activity} | "
-                                f"queue {len(w.queue)} | drawings {len(w.drawings)}")
+                                f"acorns {w.acorns} | drawings {len(w.drawings)} | {w.goal_text()}")
             elif ":" in line:
                 name, text = line.split(":", 1)
                 if name.strip() and text.strip():
