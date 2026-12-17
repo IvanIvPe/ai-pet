@@ -70,6 +70,10 @@ class Runner:
         self.want_review = False
         self.inbox: list[tuple[str, str]] = []
         self.refusals = 0
+        # Shown on the page, so a broken model is not hidden in the log.
+        # ok: None = not asked yet, True = last call worked, False = it failed.
+        self.mind_status = {"model": mind.MODEL, "ok": None, "error": "", "since": "",
+                            "no_llm": bool(args.no_llm)}
         self.feed = collections.deque(maxlen=80)
         self.listeners: list = []     # callables(dict): the web view
         self.tasks: set[asyncio.Task] = set()
@@ -107,7 +111,7 @@ class Runner:
         if not self.listeners:
             return
         snap = dict(self.w.snapshot(), type="state", thinking=self.thinking,
-                    dreaming=self.reviewing, scale=self.scale)
+                    dreaming=self.reviewing, scale=self.scale, mind=self.mind_status)
         for fn in self.listeners:
             fn(snap)
 
@@ -143,7 +147,10 @@ class Runner:
                 plan = await in_daemon_thread(decide, prompt, mem, w.minutes, query)
                 if "_error" in plan:
                     self.emit("warn", f"mind unavailable ({plan['_error']}), using instinct")
+                    self.set_mind(False, plan["_error"])
                     plan = fallback(w, speakers)
+                else:
+                    self.set_mind(True)
             for name in speakers:               # visitors wait for the answer, however long it took
                 w.visitors[name] = w.minutes
             if plan.get("thought") and plan["thought"] != "(instinct)":
@@ -158,6 +165,12 @@ class Runner:
             self.refusals = self.refusals + 1 if not w.activity else 0
         finally:
             self.thinking = False
+
+    def set_mind(self, ok: bool, error: str = "") -> None:
+        s = self.mind_status
+        if s["ok"] is not ok:
+            s["since"] = clock(self.w.minutes)
+        s["ok"], s["error"] = ok, error[:200]
 
     async def start_thinking(self, trigger: str, speakers: list[str] = ()) -> None:
         if not self.background:

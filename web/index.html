@@ -72,6 +72,12 @@
   .speed button:hover { background: var(--plum); border-color: var(--plum); color: var(--lichen); }
   #status { margin: 14px 0 0; font-size: 19px; line-height: 1.3; }
   #status strong { color: var(--plum); font-weight: 600; }
+  #mind { margin: 6px 0 0; font-size: 13px; color: var(--pine-soft); }
+  #mind::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+                  margin-right: 6px; vertical-align: 1px; background: var(--pine-soft); }
+  #mind.ok::before { background: #4f8a5b; }
+  #mind.down { color: var(--plum); font-weight: 600; }
+  #mind.down::before { background: var(--plum); }
 
   .needs { display: grid; grid-template-columns: 64px 1fr; gap: 7px 12px; align-items: center; margin: 0; font-size: 14px; }
   .needs dt { color: var(--pine-soft); }
@@ -166,6 +172,7 @@
       <button type="button" data-scale="20" aria-pressed="false">20×</button>
     </div>
     <p id="status" aria-live="polite">Otto is somewhere nearby.</p>
+    <p id="mind" hidden></p>
   </header>
 
   <dl class="needs" aria-label="How Otto feels">
@@ -506,6 +513,21 @@ const VERB = {
 };
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
+// Whether Otto thinks with the model or only on instincts. A failing model used to be
+// visible only in the log, so it could go unnoticed for hours.
+function showMind(m) {
+  const el = $("mind");
+  if (!m) { el.hidden = true; return; }
+  el.hidden = false;
+  if (m.no_llm) { el.className = ""; el.textContent = "Instincts only (started without a model)"; }
+  else if (m.ok === false) {
+    el.className = "down";
+    el.textContent = `Instincts only since ${m.since.split(", ").pop()}: the model (${m.model}) is not answering`;
+    el.title = m.error;
+  } else if (m.ok) { el.className = "ok"; el.textContent = `Thinking with ${m.model}`; el.title = ""; }
+  else { el.className = ""; el.textContent = `Waiting for his first thought (${m.model})`; el.title = ""; }
+}
+
 function onState(s) {
   state = s;
   const [d, hm] = s.clock.split(", ");
@@ -516,6 +538,7 @@ function onState(s) {
   else if (s.activity) doing = (VERB[s.activity.move] || (() => s.activity.move))(s.activity);
   else doing = `at the <strong>${s.place}</strong>`;
   $("status").innerHTML = `Otto is ${doing}.`;
+  showMind(s.mind);
   document.querySelectorAll(".speed button").forEach(b =>
     b.setAttribute("aria-pressed", String(Number(b.dataset.scale) === s.scale)));
   $("m-belly").style.width = `${100 - s.hunger}%`;
