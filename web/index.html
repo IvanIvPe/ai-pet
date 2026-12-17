@@ -560,7 +560,7 @@ function addLog(item, scroll = true) {
   time.textContent = item.clock.split(", ")[1];
   const p = document.createElement("div");
   p.className = item.kind;
-  p.textContent = item.text.replace(/\s+\(\d+ tok in [\d.]+s\)$/, "").replace(/^💭 /, "");
+  p.textContent = item.text.replace(/\s+\([^()]*\btok\b[^()]*\)$/, "").replace(/^💭 /, "");
   li.append(time, p);
   const feed = $("feed");
   feed.appendChild(li);

@@ -15,7 +15,16 @@ import urllib.request
 from .memory import Memory
 from .world import MOVES, PLACES, World, clock, period
 
-OLLAMA = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+def _ollama_url(raw: str) -> str:
+    """OLLAMA_HOST may be '0.0.0.0:11434' (a listen address) or a full URL."""
+    raw = raw.strip() or "127.0.0.1:11434"
+    if "://" not in raw:
+        raw = "http://" + raw
+    return raw.replace("//0.0.0.0", "//127.0.0.1").rstrip("/")
+
+
+OLLAMA = _ollama_url(os.environ.get("OLLAMA_HOST", ""))
+KEEP_ALIVE = os.environ.get("OTTO_KEEP_ALIVE", "30m")   # "-1" keeps the model loaded forever (24/7 server)
 MODEL = os.environ.get("OTTO_MODEL", "qwen3:8b")
 EMBED_MODEL = os.environ.get("OTTO_EMBED_MODEL", "nomic-embed-text")
 HERE = os.path.dirname(__file__)
@@ -89,7 +98,7 @@ def _post(path: str, payload: dict, timeout: float) -> dict:
 
 def chat(system: str, user: str, schema: dict, timeout: float = 180, temperature: float = 0.8) -> tuple[dict, str]:
     out = _post("/api/chat", {
-        "model": MODEL, "stream": False, "think": False, "keep_alive": "30m", "format": schema,
+        "model": MODEL, "stream": False, "think": False, "keep_alive": KEEP_ALIVE, "format": schema,
         "options": {"temperature": temperature, "num_ctx": 6144},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
     }, timeout)
@@ -99,7 +108,7 @@ def chat(system: str, user: str, schema: dict, timeout: float = 180, temperature
 
 def embed(texts: list[str]) -> list[list[float]] | None:
     try:
-        out = _post("/api/embed", {"model": EMBED_MODEL, "input": texts, "keep_alive": "30m"}, 60)
+        out = _post("/api/embed", {"model": EMBED_MODEL, "input": texts, "keep_alive": KEEP_ALIVE}, 60)
         return out["embeddings"]
     except Exception:
         return None
@@ -107,7 +116,7 @@ def embed(texts: list[str]) -> list[list[float]] | None:
 
 # ---------------------------------------------------------------- character
 def character() -> str:
-    with open(CHARACTER) as f:
+    with open(CHARACTER, encoding="utf-8") as f:
         return f.read()
 
 
@@ -129,7 +138,7 @@ def rewrite_character(likes: list[str], unsure: list[str], change: str) -> None:
                 f"## Things I am unsure about\n{bullets(unsure)}\n\n"
                 f"## How I have changed\n{bullets(old_changes)}\n")
     tmp = CHARACTER + ".tmp"
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(core + editable)
     os.replace(tmp, CHARACTER)
 
@@ -186,17 +195,30 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
         lines.append(f"- [{clock(minute)}] {text}")
 
     lines.append(f"\nWHAT JUST HAPPENED: {trigger}")
-    lines.append("\nMoves you know:")
-    lines += [f"- {d}" for d in MOVES.values()]
-    lines.append(
-        "\nChoose 1-3 moves to do in order. Moves are checked when they start, so plan "
-        "them in a sensible order (walk somewhere first, then do the thing there). "
-        "Use an empty target when a move needs none. "
-        "'say' is what you say out loud now; use an empty string if you stay quiet. "
-        "Only talk about things you really did or remember; do not make things up. "
-        "Resting too much makes you bored; when you feel bored, do something that matters to you, "
-        "like working towards your goal.")
+    lines.append("\nNow choose your next 1-3 moves.")
     return "\n".join(lines)
+
+
+# The rules never change between calls. They go in the system message right after the
+# character, so the model server can reuse its cache for this whole prefix and only has
+# to read the short, changing situation each time (a big win on a CPU-only machine).
+RULES = "\n".join([
+    "",
+    "# How you live",
+    "Each time something happens you see your situation and decide what to do next.",
+    "",
+    "Moves you know:",
+    *[f"- {d}" for d in MOVES.values()],
+    "",
+    "Choose 1-3 moves to do in order. Moves are checked when they start, so plan "
+    "them in a sensible order (walk somewhere first, then do the thing there). "
+    "Use an empty target when a move needs none. "
+    "'say' is what you say out loud now; use an empty string if you stay quiet. "
+    "If someone is waiting for an answer, answer them in 'say'. "
+    "Only talk about things you really did or remember; do not make things up. "
+    "Resting too much makes you bored; when you feel bored, do something that matters to you, "
+    "like working towards your goal.",
+])
 
 
 def decide(prompt: str, mem: Memory, now: float, query: str, timeout: float = 180) -> dict:
@@ -205,7 +227,7 @@ def decide(prompt: str, mem: Memory, now: float, query: str, timeout: float = 18
         q = embed([query])
         recalled = mem.recall(q[0] if q else None, now, k=5)
         memories = "\n".join(f"- {m['text']}" for m in recalled) or "- (nothing yet)"
-        plan, stats = chat(character(), prompt.replace(RECALL_SLOT, memories), SCHEMA, timeout)
+        plan, stats = chat(character() + RULES, prompt.replace(RECALL_SLOT, memories), SCHEMA, timeout)
         plan["moves"] = [m for m in plan.get("moves", []) if isinstance(m, dict)][:3]
         if not plan["moves"]:
             return {"_error": "model chose no moves"}
