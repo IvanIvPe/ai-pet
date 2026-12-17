@@ -31,6 +31,16 @@ a [three.js](https://threejs.org) page.
   time, hunger and the town keep going.
 - **Instincts** take over when the model is missing or slow, so the town
   never stalls.
+- **Boredom:** resting or doing nothing makes Otto restless; past a point the
+  world will not let him sit still, so he goes and does something.
+- **A goal of his own:** he starts out wanting to build a little boat and sail
+  to the islet in the pond. Each step costs acorns and happens at a certain
+  place. He earns acorns by selling drawings to Vesna at the bakery (2 a day),
+  foraging under the oak or by the pond, and from visitors (one gift per
+  visitor per day). In 3D the boat grows at the studio and finally sails on
+  the pond. Once a goal is reached, he picks a new one while he sleeps.
+- **Nights:** he sleeps from the evening until 07:00. Staying up at night
+  wears him out, and if he gets exhausted he falls asleep wherever he is.
 - **Memory:** raw events during the day; at night the model picks what to
   keep, with an importance from 1 to 5. Memories fade over days and are
   recalled by meaning (embeddings) when they fit the moment.
@@ -46,7 +56,8 @@ python3 -m sim.run            # time runs at 5x; change it with the buttons or /
 ```
 
 Open <http://127.0.0.1:8765>, watch Otto and talk to him. You can also type
-`Ana: hi Otto!` in the terminal. `/state` shows his state, `/quit` exits.
+`Ana: hi Otto!` in the terminal. `/give Ana` gives him an acorn, `/state`
+shows his state, `/quit` exits.
 
 | Option | What it does |
 |---|---|
