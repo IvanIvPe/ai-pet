@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.environ.get("OTTO_DATA") or os.path.join(ROOT, "data")
 TEMPLATE = os.path.join(ROOT, "sim", "character.md")
 
+COLOR = bool(getattr(sys.stdout, "isatty", lambda: False)())   # no escape codes in log files
 NIGHT_BOOST = 6      # nights pass this much faster once he is asleep
 MAX_SCALE = 30
 
@@ -93,7 +94,10 @@ class Runner:
     # ---- output ----
     def emit(self, kind: str, text: str) -> None:
         w = self.w
-        print(f"{C['time']}[{clock(w.minutes)}]{C['end']} {C.get(kind, '')}{text}{C['end']}", flush=True)
+        if COLOR:
+            print(f"{C['time']}[{clock(w.minutes)}]{C['end']} {C.get(kind, '')}{text}{C['end']}", flush=True)
+        else:
+            print(f"[{clock(w.minutes)}] {text}", flush=True)
         item = {"type": "log", "kind": kind, "text": text, "clock": clock(w.minutes)}
         self.feed.append(item)
         for fn in self.listeners:
@@ -245,11 +249,13 @@ class Runner:
             self.inbox.append((name, text))
 
 
-async def live(r: Runner, port: int | None) -> None:
+async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> None:
     loop = asyncio.get_running_loop()
     lines: asyncio.Queue[str] = asyncio.Queue()
 
     def reader():
+        if sys.stdin is None:          # started without a console (e.g. Task Scheduler)
+            return
         for line in sys.stdin:
             loop.call_soon_threadsafe(lines.put_nowait, line.strip())
 
@@ -258,12 +264,14 @@ async def live(r: Runner, port: int | None) -> None:
     if port:
         from .web import Web
         try:
-            await Web(r, port).start()
+            await Web(r, port, host).start()
         except OSError:
             r.emit("warn", f"Port {port} is already in use: is Otto already running in another terminal? "
                            f"Stop that one with /quit, or start this one with --port {port + 1}.")
             return
-        r.emit("event", f"Web view: http://127.0.0.1:{port}")
+        shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
+        extra = " (also reachable from other devices on your network)" if host in ("0.0.0.0", "::") else ""
+        r.emit("event", f"Web view: http://{shown}:{port}{extra}")
     r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else MODEL}. "
                     f"Speed: {r.scale:g} game min / real s. Type 'Name: message' to talk.")
     step = 0.5
@@ -307,9 +315,15 @@ async def test(r: Runner, minutes: int, visits: dict[int, tuple[str, str]]) -> N
 
 
 def main() -> None:
+    # Windows consoles and log files default to a legacy code page: keep emoji and accents working
+    for stream in (sys.stdout, sys.stderr):
+        if stream and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser()
     p.add_argument("--scale", type=float, default=5.0, help="game minutes per real second while Otto is busy")
     p.add_argument("--port", type=int, default=8765, help="web view port (0 = off)")
+    p.add_argument("--host", default="127.0.0.1",
+                   help="address the web view listens on; 0.0.0.0 = home network / Tailscale too")
     p.add_argument("--no-llm", action="store_true")
     p.add_argument("--test", type=int, metavar="MINUTES")
     p.add_argument("--reset", action="store_true", help="start the world from scratch")
@@ -326,7 +340,7 @@ def main() -> None:
                       1440 + 120: ("Ana", "Hello again Otto! Do you remember me?")}
             asyncio.run(test(r, args.test, visits))
         else:
-            asyncio.run(live(r, args.port or None))
+            asyncio.run(live(r, args.port or None, args.host))
     except KeyboardInterrupt:
         r.w.save(r.state_path)
 

@@ -397,7 +397,7 @@ class World:
     # ---------- persistence ----------
     def save(self, path: str) -> None:
         tmp = path + ".tmp"
-        with open(tmp, "w") as f:
+        with open(tmp, "w", encoding="utf-8") as f:
             json.dump(asdict(self), f, indent=1)
         os.replace(tmp, path)
 
@@ -405,5 +405,5 @@ class World:
     def load(cls, path: str) -> "World":
         if not os.path.exists(path):
             return cls()
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return cls(**json.load(f))

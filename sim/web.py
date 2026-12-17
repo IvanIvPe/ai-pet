@@ -7,7 +7,9 @@ POST /speed        -> {"scale": 5}: how fast game time runs
 POST /give         -> {"name": "..."}: give Otto an acorn (once per visitor per game day)
 GET  /api/mind     -> character sheet, diary, memories (read only)
 
-Listens on 127.0.0.1 only.
+Listens on 127.0.0.1 by default. With --host 0.0.0.0 it is reachable from your
+home network (or Tailscale); keep it off the open internet unless you put a
+proxy with HTTPS and rate limits in front of it.
 """
 import asyncio
 import json
@@ -23,15 +25,16 @@ SAY_COOLDOWN = 3.0   # seconds between messages from one browser
 
 
 class Web:
-    def __init__(self, runner, port: int):
+    def __init__(self, runner, port: int, host: str = "127.0.0.1"):
         self.r = runner
         self.port = port
+        self.host = host
         self.clients: set[asyncio.StreamWriter] = set()
         self.last_say: dict[str, float] = {}
         runner.listeners.append(self.broadcast)
 
     async def start(self) -> None:
-        await asyncio.start_server(self.handle, "127.0.0.1", self.port)
+        await asyncio.start_server(self.handle, self.host, self.port)
 
     # ---- push ----
     def broadcast(self, item: dict) -> None:
