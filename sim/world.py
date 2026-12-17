@@ -6,6 +6,7 @@ decides whether they are possible and how long they take.
 import json
 import math
 import os
+import random
 from dataclasses import asdict, dataclass, field
 
 PLACES = {
@@ -24,8 +25,27 @@ MOVES = {
     "draw":    "draw(subject): draw something. Only at the studio.",
     "read":    "read(topic): read a picture book. Only at the library while it is open (09-18).",
     "talk":    "talk(person): talk with a visitor who is here. Put your words in 'say'.",
-    "rest":    "rest(): sit down and rest for a while. Anywhere.",
+    "rest":    "rest(): sit down and rest for a while. Anywhere, unless you are too restless.",
+    "sell":    "sell(): sell your newest unsold drawing to Vesna at the bakery while it is open (3 acorns, she buys at most 2 a day).",
+    "forage":  "forage(): look for acorns under the oak at home or in the reeds by the pond (you may find 0-2).",
+    "work_on_goal": "work_on_goal(): do the next step of your goal. Needs the acorns for that step, at the right place.",
     "continue": "continue(): go back to what you were doing before you were interrupted.",
+}
+
+SALES_PER_DAY = 2
+SALE_PRICE = 3
+
+BOAT_GOAL = {
+    "key": "boat",
+    "title": "build a little boat and sail to the tiny islet in the middle of the pond",
+    "why": "you have always wondered what is on the islet",
+    "steps": [
+        {"name": "buy planks from Vesna's woodshed", "place": "bakery", "cost": 6, "minutes": 30},
+        {"name": "build the hull", "place": "studio", "cost": 3, "minutes": 90},
+        {"name": "sew a little sail", "place": "studio", "cost": 4, "minutes": 60},
+        {"name": "launch the boat and sail to the islet", "place": "pond", "cost": 0, "minutes": 40},
+    ],
+    "step": 0,
 }
 
 WALK_SPEED = 0.25          # map units per game minute
@@ -66,6 +86,13 @@ class World:
     drawings: list = field(default_factory=list)
     flags: dict = field(default_factory=dict)      # need alarms already raised
     paused: dict | None = None                     # activity interrupted by a new plan
+    boredom: float = 20.0
+    acorns: int = 2
+    goal: dict | None = field(default_factory=lambda: json.loads(json.dumps(BOAT_GOAL)))
+    done_goals: list = field(default_factory=list)  # titles of finished goals
+    built: list = field(default_factory=list)       # things that now exist in the world ("boat")
+    sales: dict = field(default_factory=dict)       # day -> drawings sold to Vesna
+    gifts: dict = field(default_factory=dict)       # visitor -> last day they gave an acorn
 
     # ---------- queries ----------
     @property
@@ -80,6 +107,45 @@ class World:
         return [n for n, t in self.visitors.items() if self.minutes - t <= VISITOR_STAYS]
 
     @property
+    def day(self) -> int:
+        return int(self.minutes) // 1440 + 1
+
+    def goal_step(self) -> dict | None:
+        if not self.goal or self.goal["step"] >= len(self.goal["steps"]):
+            return None
+        return self.goal["steps"][self.goal["step"]]
+
+    def goal_text(self) -> str:
+        step = self.goal_step()
+        if not step:
+            return "You have no goal right now."
+        g = self.goal
+        cost = f"needs {step['cost']} acorns" if step["cost"] else "costs nothing"
+        return (f"Your goal: {g['title']} ({g.get('why', '')}). Step {g['step'] + 1} of {len(g['steps'])}: "
+                f"{step['name']} at the {step['place']}, {cost}, about {step['minutes']} min. "
+                f"You have {self.acorns} acorns.")
+
+    def set_goal(self, title: str, why: str, steps: list[dict]) -> bool:
+        good = [s for s in steps if s.get("name") and s.get("place") in PLACES][:4]
+        if not title or len(good) < 2:
+            return False
+        self.goal = {"key": "own", "title": title.strip(), "why": why.strip(), "step": 0,
+                     "steps": [{"name": s["name"].strip(), "place": s["place"], "cost": 4, "minutes": 60}
+                               for s in good]}
+        return True
+
+    def unsold(self) -> list[dict]:
+        return [d for d in self.drawings if not d.get("sold")]
+
+    def give_acorn(self, name: str) -> bool:
+        """A visitor gives Otto an acorn: once per visitor per game day."""
+        if self.gifts.get(name) == self.day:
+            return False
+        self.gifts[name] = self.day
+        self.acorns += 1
+        return True
+
+    @property
     def asleep(self) -> bool:
         return bool(self.activity and self.activity["move"] == "sleep")
 
@@ -88,7 +154,8 @@ class World:
             return low if v < 35 else high if v > 70 else "okay"
         return (f"hunger {self.hunger:.0f}/100 ({word(100 - self.hunger, 'very hungry', 'full')}), "
                 f"energy {self.energy:.0f}/100 ({word(self.energy, 'tired', 'lively')}), "
-                f"joy {self.joy:.0f}/100 ({word(self.joy, 'gloomy', 'happy')})")
+                f"joy {self.joy:.0f}/100 ({word(self.joy, 'gloomy', 'happy')}), "
+                f"boredom {self.boredom:.0f}/100 ({word(self.boredom, 'curious', 'very bored')})")
 
     # ---------- acting ----------
     def check(self, move: str, target: str) -> str | None:
@@ -112,6 +179,27 @@ class World:
             return "your paper and crayons are at the studio"
         if move == "read" and ("books" not in tags or not self.is_open(self.place)):
             return "there are no books to read here right now"
+        if move == "rest" and self.boredom >= 80:
+            return "you are far too restless to sit still; go and do something"
+        if move == "sell":
+            if self.place != "bakery" or not self.is_open("bakery"):
+                return "Vesna only buys drawings at the bakery while it is open"
+            if not self.unsold():
+                return "you have no unsold drawings; draw something at the studio first"
+            if self.sales.get(str(self.day), 0) >= SALES_PER_DAY:
+                return "Vesna already bought two drawings today; come back tomorrow"
+        if move == "forage" and self.place not in ("home", "pond"):
+            return "acorns are only found under the oak at home or by the pond"
+        if move == "work_on_goal":
+            step = self.goal_step()
+            if not step:
+                return "you have no goal right now"
+            if self.place != step["place"]:
+                return f"the next step ({step['name']}) happens at the {step['place']}"
+            if not self.is_open(self.place):
+                return f"the {self.place} is closed now"
+            if self.acorns < step["cost"]:
+                return f"you need {step['cost']} acorns for this step but have only {self.acorns}"
         if move == "talk" and target not in self.here():
             return f"{target or 'nobody'} is not here"
         if move == "continue":
@@ -136,10 +224,12 @@ class World:
             left = math.dist((x1, y1), (x2, y2)) / WALK_SPEED
         elif move == "sleep":
             left = max(60.0, (100 - self.energy) / 0.25)
-            if self.hour >= 21 or self.hour < 6:          # at night, sleep until 07:00
+            if self.hour >= 19 or self.hour < 6:          # in the evening or at night, sleep until 07:00
                 left = max(left, (7 * 60 - self.minutes % 1440) % 1440)
+        elif move == "work_on_goal":
+            left = self.goal_step()["minutes"]
         else:
-            left = {"eat": 15, "draw": 45, "read": 30, "talk": 3, "rest": 20}[move]
+            left = {"eat": 15, "draw": 45, "read": 30, "talk": 3, "rest": 20, "sell": 10, "forage": 40}[move]
         self.activity = {"move": move, "target": target, "left": left, "total": left, "reason": reason}
         if move == "walk_to":
             self.activity["from"] = self.place
@@ -187,9 +277,44 @@ class World:
             return f"finished talking with {target}"
         if move == "rest":
             return "finished resting"
+        if move == "sell":
+            d = self.unsold()[-1]
+            d["sold"] = True
+            self.acorns += SALE_PRICE
+            self.sales[str(self.day)] = self.sales.get(str(self.day), 0) + 1
+            self.joy = clamp(self.joy + 6)
+            return f"Vesna bought your drawing of {d['subject']} for {SALE_PRICE} acorns (you have {self.acorns})"
+        if move == "forage":
+            found = random.choice([0, 1, 1, 2])
+            self.acorns += found
+            self.joy = clamp(self.joy + 2)
+            return f"found {found} acorn{'s' if found != 1 else ''} (you have {self.acorns})"
+        if move == "work_on_goal":
+            return self._goal_progress()
         if move == "sleep":
             return "woke up"
         return f"finished {move}"
+
+    def _goal_progress(self) -> str:
+        step = self.goal_step()
+        if not step:
+            return "there was nothing left to do for your goal"
+        if self.acorns < step["cost"]:
+            return f"could not finish '{step['name']}': not enough acorns"
+        self.acorns -= step["cost"]
+        self.goal["step"] += 1
+        self.joy = clamp(self.joy + 10)
+        if self.goal_step():
+            nxt = self.goal_step()
+            return (f"GOAL step done: {step['name']}. Next: {nxt['name']} at the {nxt['place']} "
+                    f"({nxt['cost']} acorns). You have {self.acorns} acorns.")
+        title, key = self.goal["title"], self.goal.get("key")
+        self.done_goals.append(title)
+        if key:
+            self.built.append(key)
+        self.goal = None
+        self.joy = clamp(self.joy + 30)
+        return f"GOAL COMPLETE: you did it, you managed to {title}!"
 
     # ---------- time ----------
     def step(self, dt: float, hold: bool = False) -> list[str]:
@@ -207,8 +332,17 @@ class World:
         else:
             self.hunger = clamp(self.hunger + 0.11 * dt)
             resting = bool(a and a["move"] == "rest")
-            self.energy = clamp(self.energy + (0.05 if resting else -0.08) * dt)
+            night = self.hour >= 22 or self.hour < 6
+            drain = 0.16 if night else 0.08               # staying up at night wears him out
+            self.energy = clamp(self.energy + (0.05 if resting and not night else -drain) * dt)
             self.joy = clamp(self.joy + (50 - self.joy) * 0.005 * dt - (0.05 * dt if self.hunger > 85 else 0))
+
+        move = a["move"] if a else None
+        if move == "sleep":
+            self.boredom += (20 - self.boredom) * min(1.0, 0.01 * dt)
+        elif not hold:
+            rate = {None: 0.12, "rest": 0.25, "eat": 0.0, "walk_to": -0.1}.get(move, -0.4)
+            self.boredom = clamp(self.boredom + rate * dt)
 
         if a and not hold:
             a["left"] -= dt
@@ -217,7 +351,15 @@ class World:
                 events.append(self._finish(a))
                 events += self._next()
 
-        for name, cond in (("hungry", self.hunger >= 80), ("exhausted", self.energy <= 15)):
+        if not self.asleep and self.energy <= 3:
+            self.activity, self.queue, self.paused = None, [], None
+            left = max(60.0, (7 * 60 - self.minutes % 1440) % 1440) if (self.hour >= 19 or self.hour < 6) else 240.0
+            self.activity = {"move": "sleep", "target": "", "left": left, "total": left, "reason": "exhausted"}
+            events.append(f"started sleep() for ~{left:.0f} min: you were so tired you fell asleep at the {self.place}")
+
+        night_awake = (self.hour >= 22 or self.hour < 5) and not self.asleep
+        for name, cond in (("hungry", self.hunger >= 80), ("exhausted", self.energy <= 15),
+                           ("bored", self.boredom >= 75), ("sleepy: it is the middle of the night", night_awake)):
             if cond and not self.flags.get(name):
                 self.flags[name] = True
                 events.append(f"NEED you feel {name}")
@@ -245,6 +387,11 @@ class World:
             "activity": {"move": a["move"], "target": a["target"], "left": round(a["left"])} if a else None,
             "here": self.here(), "drawings": self.drawings[-6:], "n_drawings": len(self.drawings),
             "open": {p: self.is_open(p) for p in PLACES},
+            "boredom": round(self.boredom), "acorns": self.acorns, "built": self.built,
+            "goal": ({"title": self.goal["title"], "step": self.goal["step"],
+                      "steps": [s["name"] for s in self.goal["steps"]],
+                      "next": self.goal_step()} if self.goal else None),
+            "done_goals": self.done_goals[-3:],
         }
 
     # ---------- persistence ----------

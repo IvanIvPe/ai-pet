@@ -58,6 +58,7 @@
     display: flex; flex-direction: column; gap: 18px;
     padding: 26px 24px 20px; background: var(--lichen);
     border-left: 3px solid var(--pine); z-index: 4;
+    overflow-y: auto; scrollbar-width: thin;
   }
   h1 { margin: 0; font-size: 34px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
   #clock { margin: 6px 0 0; font-size: 17px; font-variant-numeric: tabular-nums; color: var(--pine-soft); }
@@ -72,15 +73,28 @@
   #status { margin: 14px 0 0; font-size: 19px; line-height: 1.3; }
   #status strong { color: var(--plum); font-weight: 600; }
 
-  .needs { display: grid; grid-template-columns: 58px 1fr; gap: 7px 12px; align-items: center; margin: 0; font-size: 14px; }
+  .needs { display: grid; grid-template-columns: 64px 1fr; gap: 7px 12px; align-items: center; margin: 0; font-size: 14px; }
   .needs dt { color: var(--pine-soft); }
   .needs dd { margin: 0; height: 10px; border-radius: 5px; background: var(--lichen-deep); overflow: hidden; }
   .needs span { display: block; height: 100%; border-radius: 5px; transition: width .6s ease; }
   #m-belly { background: var(--bark); }
   #m-energy { background: var(--pond); }
   #m-joy { background: var(--honey); }
+  #m-bored { background: var(--plum); }
 
-  #feed-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* his goal: a real sequence of steps, so the list is numbered */
+  #goal { font-size: 14px; }
+  #goal p { margin: 0; line-height: 1.35; }
+  #goal-title { font-weight: 600; }
+  #goal-steps { margin: 6px 0 8px; padding-left: 20px; color: var(--pine-soft); }
+  #goal-steps li { margin: 2px 0; }
+  #goal-steps li.done { color: var(--pine-soft); text-decoration: line-through; text-decoration-color: var(--plum); }
+  #goal-steps li.next { color: var(--pine); font-weight: 600; }
+  #goal-steps .cost { font-weight: 400; color: var(--pine-soft); }
+  .purse { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  #acorns { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+  #feed-wrap { flex: 1 0 180px; min-height: 180px; display: flex; flex-direction: column; }
   h2 { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--pine-soft); }
   #feed { list-style: none; margin: 0; padding: 0 4px 0 0; overflow-y: auto; flex: 1; scrollbar-width: thin; }
   #feed li { padding: 5px 0; font-size: 14px; line-height: 1.35; border-bottom: 1px solid var(--lichen-deep); }
@@ -158,7 +172,16 @@
     <dt>Belly</dt><dd><span id="m-belly" style="width:50%"></span></dd>
     <dt>Energy</dt><dd><span id="m-energy" style="width:50%"></span></dd>
     <dt>Joy</dt><dd><span id="m-joy" style="width:50%"></span></dd>
+    <dt>Restless</dt><dd><span id="m-bored" style="width:20%"></span></dd>
   </dl>
+
+  <section id="goal" aria-live="polite">
+    <p id="goal-head">Otto is thinking about what he wants.</p>
+    <ol id="goal-steps"></ol>
+    <p class="purse"><span><span id="acorns">0</span> acorns saved</span>
+      <button id="give" class="quiet" type="button">Give him an acorn</button></p>
+    <p id="give-note" role="status"></p>
+  </section>
 
   <section id="feed-wrap">
     <h2>What happened today</h2>
@@ -289,6 +312,10 @@ const PLACE_BUILDERS = {
       g.add(mesh(new THREE.CylinderGeometry(0.06, 0.1, 1.4 + rnd() * 1.4, 4), mat(0x5a7a35),
         Math.cos(a) * 7.6, 0.8, Math.sin(a) * 5.8));
     }
+    const islet = mesh(new THREE.SphereGeometry(1.7, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat(0x7d9a55), 0, -0.2, 0);
+    islet.scale.y = 0.5; g.add(islet);
+    g.add(mesh(new THREE.CylinderGeometry(0.12, 0.18, 1.6, 5), mat(0x6b4a33), 0.2, 0.8, 0));
+    g.add(mesh(new THREE.ConeGeometry(0.8, 1.8, 6), mat(0x3f6b3a), 0.2, 2.2, 0));
     g.userData.ducks = [];
     for (let i = 0; i < 3; i++) {
       const d = new THREE.Group();
@@ -379,6 +406,51 @@ otto.add(body);
 otto.scale.setScalar(0.9);
 scene.add(otto);
 
+// ------------------------------------------------------------------ the boat he is building
+const boat = new THREE.Group();
+const boatParts = {};
+{
+  const wood = mat(0x9c6b4b), dark = mat(0x6b4a33);
+  boatParts.planks = new THREE.Group();
+  for (let i = 0; i < 4; i++) {
+    const p = mesh(new THREE.BoxGeometry(2.6, 0.18, 0.45), wood, 0, 0.1 + i * 0.19, (i % 2) * 0.15);
+    p.rotation.y = (i % 2) * 0.12; boatParts.planks.add(p);
+  }
+  boatParts.hull = new THREE.Group();
+  // side profile of the hull (flat stern on the left, raised bow on the right), extruded to its width
+  const profile = new THREE.Shape();
+  profile.moveTo(-1.3, 0.8); profile.lineTo(-1.05, 0); profile.lineTo(0.9, 0);
+  profile.lineTo(1.5, 0.95); profile.lineTo(-1.3, 0.8);
+  const hullGeo = new THREE.ExtrudeGeometry(profile, { depth: 1.2, bevelEnabled: false });
+  hullGeo.translate(0, 0, -0.6);
+  boatParts.hull.add(mesh(hullGeo, wood, 0, 0.05, 0),
+                     mesh(new THREE.BoxGeometry(0.25, 0.1, 1.25), dark, -0.2, 0.75, 0));
+  boatParts.sail = new THREE.Group();
+  boatParts.sail.add(mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 5), dark, 0, 1.9, 0));
+  const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.lineTo(0, 1.9); shape.lineTo(1.2, 0.1); shape.lineTo(0, 0);
+  const sail = mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0xfffdf6, side: THREE.DoubleSide, roughness: 0.9 }), 0.05, 1.0, 0);
+  boatParts.sail.add(sail);
+  boat.add(boatParts.planks, boatParts.hull, boatParts.sail);
+  boat.visible = false;
+  scene.add(boat);
+}
+let boatKey = "";
+function updateBuilt(s) {
+  const built = (s.built || []).includes("boat");
+  const step = s.goal && s.goal.title.includes("boat") ? s.goal.step : (built ? 4 : 0);
+  const key = `${built}-${step}`;
+  if (key === boatKey || !places.studio || !places.pond) return;
+  boatKey = key;
+  boat.visible = built || step >= 1;
+  boatParts.planks.visible = step === 1;
+  boatParts.hull.visible = step >= 2;
+  boatParts.sail.visible = step >= 3;
+  boat.userData.sailing = built;
+  const at = built ? places.pond.group.position : places.studio.group.position;
+  boat.position.set(at.x + (built ? 2.8 : -1.2), built ? 0.25 : 0, at.z + (built ? 0.6 : 4.6));
+  boat.scale.setScalar(built ? 1.3 : 1.6);
+}
+
 // ------------------------------------------------------------------ sky and time of day
 const SKY = [  // hour, sky color, sun strength
   [0, 0x1d2742, 0.05], [5, 0x2f3b5e, 0.15], [6.5, 0xe9b38f, 0.9], [9, 0x9fc4d6, 2.2],
@@ -428,6 +500,9 @@ const VERB = {
   read: (a) => `reading ${a.target ? "about <strong>" + esc(a.target) + "</strong>" : "a picture book"}`,
   talk: (a) => `talking with <strong>${esc(a.target)}</strong>`,
   rest: () => `resting at the <strong>${state.place}</strong>`,
+  sell: () => `selling a drawing to <strong>Vesna</strong>`,
+  forage: () => `looking for <strong>acorns</strong> at the ${state.place}`,
+  work_on_goal: () => state.goal?.next ? `busy: <strong>${esc(state.goal.next.name)}</strong>` : "working on his goal",
 };
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
@@ -446,6 +521,10 @@ function onState(s) {
   $("m-belly").style.width = `${100 - s.hunger}%`;
   $("m-energy").style.width = `${s.energy}%`;
   $("m-joy").style.width = `${s.joy}%`;
+  $("m-bored").style.width = `${s.boredom ?? 0}%`;
+  $("acorns").textContent = s.acorns ?? 0;
+  renderGoal(s);
+  updateBuilt(s);
   target.set(s.pos[0] * S + 2.5, 0, s.pos[1] * S + 5.5);   // stand in front of the place
   for (const [name, p] of Object.entries(places)) {
     const open = s.open[name];
@@ -516,6 +595,46 @@ document.querySelectorAll(".speed button").forEach(b => b.addEventListener("clic
   fetch("/speed", { method: "POST", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ scale: Number(b.dataset.scale) }) })));
 
+// his goal
+let goalKey = "";
+function renderGoal(s) {
+  const g = s.goal;
+  const done = s.done_goals || [];
+  const key = g ? g.title + g.step : "none" + done.join();
+  if (key === goalKey) return;
+  goalKey = key;
+  if (!g) {
+    $("goal-head").textContent = done.length
+      ? `Otto made it: he managed to ${done.at(-1)}. Tonight he will dream up a new goal.`
+      : "Otto is thinking about what he wants.";
+    $("goal-steps").replaceChildren();
+    return;
+  }
+  $("goal-head").innerHTML = `Otto wants to <span id="goal-title">${esc(g.title)}</span>.`;
+  $("goal-steps").replaceChildren(...g.steps.map((name, i) => {
+    const li = document.createElement("li");
+    li.textContent = name;
+    if (i < g.step) li.className = "done";
+    if (i === g.step) {
+      li.className = "next";
+      if (g.next?.cost) {
+        const c = document.createElement("span");
+        c.className = "cost"; c.textContent = ` (${g.next.cost} acorns)`;
+        li.append(c);
+      }
+    }
+    return li;
+  }));
+}
+
+$("give").addEventListener("click", async () => {
+  const name = $("name").value.trim();
+  if (!name) { $("give-note").textContent = "Write your name below first."; $("name").focus(); return; }
+  localStorage.setItem("visitor-name", name);
+  const r = await fetch("/give", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+  $("give-note").textContent = r.ok ? "Otto got your acorn." : await r.text();
+});
+
 // talking to Otto
 $("name").value = localStorage.getItem("visitor-name") || "";
 $("talk").addEventListener("submit", async (e) => {
@@ -579,6 +698,10 @@ renderer.setAnimationLoop(() => {
   body.scale.y += ((asleep ? 0.75 : 1) - body.scale.y) * 0.1;
   body.rotation.z = move === "draw" && !reduceMotion ? Math.sin(t * 2) * 0.06 : move === "read" ? -0.12 : 0;
 
+  if (boat.visible && boat.userData.sailing && !reduceMotion) {
+    boat.position.y = 0.25 + Math.sin(t * 1.6) * 0.08;
+    boat.rotation.z = Math.sin(t * 1.1) * 0.05;
+  }
   if (places.pond && !reduceMotion) places.pond.group.userData.ducks.forEach((d, i) => {
     const a = t * 0.15 + i * 2.1;
     d.position.x = Math.cos(a) * (3 + i); d.position.z = Math.sin(a) * (2 + i * 0.6);

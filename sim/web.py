@@ -4,6 +4,7 @@ GET  /             -> web/index.html (and other files from web/)
 GET  /events       -> Server-Sent Events: world state every tick + log lines
 POST /say          -> {"name": "...", "text": "..."}: a visitor talks to Otto
 POST /speed        -> {"scale": 5}: how fast game time runs
+POST /give         -> {"name": "..."}: give Otto an acorn (once per visitor per game day)
 GET  /api/mind     -> character sheet, diary, memories (read only)
 
 Listens on 127.0.0.1 only.
@@ -64,6 +65,8 @@ class Web:
             if method == "POST" and path == "/say":
                 peer = writer.get_extra_info("peername", ("?",))[0]
                 await self.say(writer, body, peer)
+            elif method == "POST" and path == "/give":
+                await self.give(writer, body)
             elif method == "POST" and path == "/speed":
                 await self.speed(writer, body)
             elif method == "GET" and path == "/api/mind":
@@ -118,6 +121,19 @@ class Web:
             return
         self.last_say[peer] = now
         self.r.visitor_says(name, text)
+        await self.send(writer, 204, b"")
+
+    async def give(self, writer, body: bytes) -> None:
+        try:
+            name = " ".join(str(json.loads(body or b"{}").get("name", "")).split())[:24]
+        except (ValueError, AttributeError):
+            name = ""
+        if not name or ":" in name:
+            await self.send(writer, 400, b"need a name")
+            return
+        if not self.r.give_acorn(name):
+            await self.send(writer, 429, "You already gave Otto an acorn today.".encode())
+            return
         await self.send(writer, 204, b"")
 
     async def speed(self, writer, body: bytes) -> None:

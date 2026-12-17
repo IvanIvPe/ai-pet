@@ -61,8 +61,21 @@ NIGHT_SCHEMA = {
         "likes": {"type": "array", "maxItems": 6, "items": {"type": "string"}},
         "unsure": {"type": "array", "maxItems": 4, "items": {"type": "string"}},
         "change": {"type": "string"},
+        "next_goal": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "why": {"type": "string"},
+                "steps": {"type": "array", "minItems": 2, "maxItems": 4, "items": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string"},
+                                   "place": {"type": "string", "enum": list(PLACES)}},
+                    "required": ["name", "place"]}},
+            },
+            "required": ["title", "why", "steps"],
+        },
     },
-    "required": ["diary", "remember", "visitor_notes", "likes", "unsure", "change"],
+    "required": ["diary", "remember", "visitor_notes", "likes", "unsure", "change", "next_goal"],
 }
 
 
@@ -128,7 +141,11 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
         f"It is {clock(w.minutes)} ({period(w.minutes)}).",
         f"You are at the {w.place}: {PLACES[w.place]['desc']}.",
         f"You feel: {w.feeling()}.",
+        "Open right now: " + (", ".join(p for p in PLACES if w.is_open(p) and PLACES[p].get("open")) or "no shops")
+        + ". Your pantry at home always has food.",
     ]
+    if period(w.minutes) == "night" or w.hour >= 21:
+        lines.append("It is late. Hedgehogs sleep at night: go home and sleep() unless something important keeps you up.")
     if w.activity:
         a = w.activity
         lines.append(f"You are in the middle of: {a['move']}({a['target']}), ~{a['left']:.0f} min left.")
@@ -139,9 +156,13 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
         nxt = ", ".join(f"{m.get('move')}({m.get('target', '')})" for m in w.queue)
         lines.append(f"After that you had planned: {nxt}. Your new moves will replace this plan, "
                      "so include these again if you still want to do them.")
+    lines.append(w.goal_text())
     if w.drawings:
         last = ", ".join(d["subject"] for d in w.drawings[-3:])
-        lines.append(f"You have made {len(w.drawings)} drawings so far. Latest: {last}.")
+        lines.append(f"You have made {len(w.drawings)} drawings so far (latest: {last}); "
+                     f"{len(w.unsold())} not sold yet.")
+    if w.done_goals:
+        lines.append("Goals you already reached: " + "; ".join(w.done_goals[-3:]) + ".")
 
     here = w.here()
     if here:
@@ -172,7 +193,9 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
         "them in a sensible order (walk somewhere first, then do the thing there). "
         "Use an empty target when a move needs none. "
         "'say' is what you say out loud now; use an empty string if you stay quiet. "
-        "Only talk about things you really did or remember; do not make things up.")
+        "Only talk about things you really did or remember; do not make things up. "
+        "Resting too much makes you bored; when you feel bored, do something that matters to you, "
+        "like working towards your goal.")
     return "\n".join(lines)
 
 
@@ -194,8 +217,11 @@ def decide(prompt: str, mem: Memory, now: float, query: str, timeout: float = 18
 
 
 # ---------------------------------------------------------------- sleeping
-def consolidate(mem: Memory, now: float) -> dict:
-    """Look back on the day. Runs in a worker thread while Otto sleeps."""
+def consolidate(mem: Memory, now: float, w: World | None = None) -> dict:
+    """Look back on the day. Runs in a worker thread while Otto sleeps.
+
+    If Otto has no goal (he reached the last one), he also picks a new one.
+    """
     top, events = mem.events_since_last_sleep()
     if not events:
         return {"diary": "", "kept": [], "forgot": [], "change": ""}
@@ -222,6 +248,15 @@ Now, in your own voice:
   Keep what is still true, add what today taught you.
 - change: one short sentence if today changed you a little, otherwise an empty string.
 Only use what really happened above.""")
+    needs_goal = w is not None and w.goal is None
+    if needs_goal:
+        lines.append(
+            "\nYou have reached your last goal" + (f" ({w.done_goals[-1]})" if w.done_goals else "") +
+            ". next_goal: choose a new goal that you would love to reach in the next few days, "
+            "something small and real in Lindenhollow, with 2-4 steps, each at one of the places "
+            f"({', '.join(PLACES)}). Each step will cost 4 acorns.")
+    else:
+        lines.append("\nnext_goal: you already have a goal, so repeat its title and leave steps as they are.")
 
     result, stats = chat(character(), "\n".join(lines), NIGHT_SCHEMA, timeout=300, temperature=0.6)
 
@@ -238,8 +273,9 @@ Only use what really happened above.""")
     rewrite_character(result.get("likes", []), result.get("unsure", []), result.get("change", ""))
     forgot = mem.forget(now)
     mem.set_meta("consolidated_to", str(top))
+    new_goal = result.get("next_goal") if needs_goal else None
     return {"diary": result.get("diary", ""), "kept": kept, "forgot": forgot,
-            "change": result.get("change", ""), "stats": stats}
+            "change": result.get("change", ""), "stats": stats, "new_goal": new_goal}
 
 
 # ---------------------------------------------------------------- instincts
@@ -255,10 +291,17 @@ def fallback(w: World, speakers: list[str] = ()) -> dict:
     if here and not w.asleep:
         return {"thought": "(instinct)", "say": f"Oh, hello {here[0]}!",
                 "moves": [{"move": "talk", "target": here[0], "reason": "instinct"}]}
+    step = w.goal_step()
     if w.energy < 25 or (period(w.minutes) == "night" and w.energy < 95):
         moves = go("home", "sleep")
     elif w.hunger > 60:
         moves = go("bakery" if w.is_open("bakery") else "home", "eat")
+    elif step and w.acorns >= step["cost"] and w.is_open(step["place"]):
+        moves = go(step["place"], "work_on_goal")
+    elif step and w.unsold() and w.is_open("bakery") and w.sales.get(str(w.day), 0) < 2:
+        moves = go("bakery", "sell")
+    elif step and random.random() < 0.4:
+        moves = go(random.choice(["home", "pond"]), "forage")
     else:
         choice = random.choice(["draw", "pond", "read", "rest"])
         if choice == "draw":
@@ -271,6 +314,8 @@ def fallback(w: World, speakers: list[str] = ()) -> dict:
         elif choice == "pond" and w.place != "pond":
             moves = [{"move": "walk_to", "target": "pond", "reason": "instinct"},
                      {"move": "rest", "target": "", "reason": "instinct"}]
-        else:
+        elif w.boredom < 60:
             moves = [{"move": "rest", "target": "", "reason": "instinct"}]
+        else:
+            moves = go("pond", "forage")
     return {"thought": "(instinct)", "moves": moves, "say": ""}
