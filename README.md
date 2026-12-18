@@ -197,6 +197,15 @@ use my laptop"). `install-lend.sh --only-on-power` also stops lending while the
 laptop runs on battery. The switch survives restarts. `install-lend.sh --remove`
 undoes it all.
 
+Ollama looks for the graphics chip only once, when it starts, and at boot it
+can be too early and stay on the CPU. Check `ollama ps` (it should say
+`100% GPU`), and let it wait for the GPU:
+
+```bash
+sudo install -m 644 deploy/linux/ollama-wait-gpu.conf /etc/systemd/system/ollama.service.d/wait-gpu.conf
+sudo systemctl daemon-reload
+```
+
 **On the PC**, run the installer again with the laptop's address (its
 Tailscale name, or its IP at home):
 
