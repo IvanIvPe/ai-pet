@@ -135,6 +135,7 @@ class Brain:
         self.off = False               # switched off from the page: leave this computer alone
         self.up: bool | None = None
         self.checked = 0.0
+        self.hold = 0.0                # until then a good check does not bring it back (a thought failed)
         self.error = ""
         self.lock = threading.Lock()
 
@@ -142,7 +143,7 @@ class Brain:
         """A call that is waiting on this brain notices within half a second (_request)."""
         with self.lock:
             self.off = not on
-            self.up, self.error = None, ""       # when switched on again, ask it at once
+            self.up, self.error, self.hold = None, "", 0.0    # when switched on again, ask it at once
         threading.Thread(target=self._load, args=(on,), daemon=True).start()
 
     def _load(self, on: bool) -> None:
@@ -171,6 +172,12 @@ class Brain:
                 return True
             if self.up is False and age < self.DOWN_FOR:
                 return False
+        return self.check()
+
+    def check(self) -> bool:
+        """Ask the computer now. Also runs every few seconds for the page (Runner.watch_laptop)."""
+        if self.off:
+            return False
         try:
             u = urllib.parse.urlsplit(self.url)
             conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=self.CONNECT)
@@ -191,7 +198,8 @@ class Brain:
             want = self.model if ":" in self.model else self.model + ":latest"
             if want not in names:
                 raise RuntimeError(f"{self.model} is not downloaded there (ollama pull {self.model})")
-            self.mark(True)
+            if time.monotonic() >= self.hold:
+                self.mark(True)
         except Exception as e:
             self.mark(False, e)
         return bool(self.up)
@@ -300,6 +308,7 @@ def _ask(path: str, make_payload, timeout: float, call: Call | None) -> tuple[di
             return _request(brain, path, make_payload(brain), timeout, call), brain
         except BrainDown as e:
             brain.mark(False, e)
+            brain.hold = time.monotonic() + brain.DOWN_FOR
             errors.append(f"{brain.name}: {e}")
     raise BrainDown("no brain answered (" + "; ".join(errors) + ")")
 

@@ -29,6 +29,7 @@ DATA = os.environ.get("OTTO_DATA") or os.path.join(ROOT, "data")
 TEMPLATE = os.path.join(ROOT, "sim", "character.md")
 
 COLOR = bool(getattr(sys.stdout, "isatty", lambda: False)())   # no escape codes in log files
+LAPTOP_CHECK = 10         # s between looks at whether the laptop is there, for the page
 NIGHT_BOOST = 6      # nights pass this much faster once he is asleep
 MAX_SCALE = 30
 # Restart without administrator rights (e.g. from a phone): create data/restart.request.
@@ -228,6 +229,14 @@ class Runner:
         if len(mind.BRAINS) > 1:
             self.mind_status["brains"] = [b.info() for b in mind.BRAINS]
 
+    async def watch_laptop(self) -> None:
+        """Keep the page right between thoughts: he may sleep or work for a long time, while
+        the laptop is closed or lending is switched off there."""
+        while len(mind.BRAINS) > 1 and not self.no_llm:
+            await in_daemon_thread(mind.BRAINS[0].check)
+            self.show_brains()
+            await asyncio.sleep(LAPTOP_CHECK)
+
     def use_laptop(self, on: bool) -> bool:
         """The switch on the page: may Otto think on the first brain in OTTO_BRAINS?"""
         if len(mind.BRAINS) < 2:
@@ -418,6 +427,7 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
                        "He will pick a real goal tonight.")
         r.mem.log(r.w.minutes, "goal", f"you let go of your goal '{r.dropped_goal}'; tonight you will choose "
                                        "a real project to work on")
+    r.spawn(r.watch_laptop())
     step = 0.5
     restart_at = None        # loop.time() when a restart was asked for
     next_backup_check = 0.0

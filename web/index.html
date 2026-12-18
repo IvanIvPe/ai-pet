@@ -73,6 +73,7 @@
   #status { margin: 14px 0 0; font-size: 19px; line-height: 1.3; }
   #status strong { color: var(--plum); font-weight: 600; }
   #mind { margin: 6px 0 0; font-size: 13px; color: var(--pine-soft); }
+  #laptop-note { margin: 6px 0 0; font-size: 13px; color: var(--plum); }
   #mind::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
                   margin-right: 6px; vertical-align: 1px; background: var(--pine-soft); }
   #mind.ok::before { background: #4f8a5b; }
@@ -192,6 +193,7 @@
       <button type="button" data-on="true" aria-pressed="false">Yes</button>
       <button type="button" data-on="false" aria-pressed="false">No</button>
     </div>
+    <p id="laptop-note" aria-live="polite" hidden></p>
   </header>
 
   <dl class="needs" aria-label="How Otto feels">
@@ -1216,6 +1218,15 @@ function showMind(m) {
   $("laptop").hidden = !lap;
   if (lap) document.querySelectorAll("#laptop button").forEach(b =>
     b.setAttribute("aria-pressed", String((b.dataset.on === "true") === !lap.off)));
+  // "Yes" only means Otto may use it; the laptop has a switch of its own.
+  const shut = lap && !lap.off && lap.up === false;
+  $("laptop-note").hidden = !shut;
+  if (shut) {
+    const note = /switched off/.test(lap.error) ? "Switched off on the laptop itself. Turn it on there."
+      : /battery/.test(lap.error) ? "The laptop is on battery, so it is not lending."
+      : "The laptop is not answering right now.";
+    if ($("laptop-note").textContent !== note) $("laptop-note").textContent = note;
+  }
   if (!m) { el.hidden = true; return; }
   el.hidden = false;
   if (m.no_llm) { el.className = ""; el.textContent = "Instincts only (started without a model)"; }
@@ -1230,8 +1241,9 @@ function showMind(m) {
     const away = b => b.off || /switched off|battery/.test(b.error || "") ? "switched off" : "away";
     let where = m.brain && brains.length > 1 ? ` on ${m.brain}` : "";
     if (first && m.brain && m.brain !== first.name && (first.off || first.up === false)) where += ` (${first.name} is ${away(first)})`;
-    el.textContent = first?.off && m.brain === first.name
-      ? `Moving his thoughts to ${brains[1].name}` : `Thinking with ${m.model}${where}`;
+    // his last thought was on the laptop, but the next one cannot be
+    el.textContent = first && m.brain === first.name && (first.off || first.up === false)
+      ? `Next thought on ${brains[1].name} (${first.name} is ${away(first)})` : `Thinking with ${m.model}${where}`;
     el.title = brains.map(b => `${b.name}: ${b.off || b.up === false ? away(b) : "ready"}`).join(", ");
   }
   else { el.className = ""; el.textContent = `Waiting for his first thought (${m.model})`; el.title = ""; }
