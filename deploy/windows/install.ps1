@@ -19,7 +19,7 @@
 
   Let a faster computer (your laptop) do the thinking while it is on, and this PC
   take over when it is not:
-    ... install.ps1 -ThinkOn http://my-laptop:11434
+    ... install.ps1 -ThinkOn http://my-laptop:11435
   -ThinkOnModel picks the model there (default qwen3:8b), -ThinkOnName its name on
   the page (default "laptop"). Run install.ps1 again without -ThinkOn to undo it.
 
@@ -97,7 +97,7 @@ if ($ThinkOn) {
         else { Say "$ThinkOnName answers, but $ThinkOnModel is not downloaded there yet (ollama pull $ThinkOnModel on it)." }
     } catch {
         Say "$ThinkOnName does not answer right now. That is fine: this PC thinks until it does."
-        Say "On the laptop, Ollama must listen on the network (see README: 'Think on your laptop')."
+        Say "On the laptop, start the gate: sh deploy/linux/install-lend.sh (README: 'Think on your laptop')."
     }
 }
 

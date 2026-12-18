@@ -157,7 +157,7 @@ Otto can live on the always-on PC and use the laptop's model whenever the
 laptop is on, and the PC's own model when it is closed or away:
 
 ```
-OTTO_BRAINS=laptop=http://my-laptop:11434#qwen3:8b,this PC=http://127.0.0.1:11434#qwen3:4b
+OTTO_BRAINS=laptop=http://my-laptop:11435#qwen3:8b,this PC=http://127.0.0.1:11434#qwen3:4b
 ```
 
 Each entry is `[name=]url[#model]`, best first. Otto checks a brain with a
@@ -168,21 +168,34 @@ memories, a new goal) waits up to `OTTO_REVIEW_WAIT` seconds for the first
 brain before it uses another. Every brain needs the same `OTTO_EMBED_MODEL`
 downloaded (`ollama pull nomic-embed-text`), so his memories stay comparable.
 
-**On the laptop (Linux)**, let Ollama listen on the network. Ollama has no
-password, so open the port only to Tailscale and your home network:
+**On the laptop (Linux)**, start the gate that lends its model to Otto. Ollama
+itself stays private; the gate passes Otto's requests to it on port 11435, only
+from private addresses, and only while lending is switched on:
 
 ```bash
-sudo mkdir -p /etc/systemd/system/ollama.service.d
-printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n' | sudo tee /etc/systemd/system/ollama.service.d/listen.conf
-sudo systemctl daemon-reload && sudo systemctl restart ollama
-sudo ufw allow in on tailscale0 to any port 11434 proto tcp
+sh deploy/linux/install-lend.sh
+sudo ufw allow from 192.168.0.0/16 to any port 11435 proto tcp
 ```
+
+**The off switch.** When you need the laptop for yourself, switch lending off.
+Otto's thought in progress is cut off at once, the graphics chip is free, and he
+thinks on the PC until you switch it back on (he notices within a minute):
+
+```bash
+python3 -m sim.lend off
+python3 -m sim.lend on
+```
+
+The app menu has the same two switches ("Otto: leave my laptop alone", "Otto:
+use my laptop"). `install-lend.sh --only-on-power` also stops lending while the
+laptop runs on battery. The switch survives restarts. `install-lend.sh --remove`
+undoes it all.
 
 **On the PC**, run the installer again with the laptop's address (its
 Tailscale name, or its IP at home):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -Model qwen3:8b -ThinkOn http://my-laptop:11434
+powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -Model qwen3:8b -ThinkOn http://my-laptop:11435
 ```
 
 Run it again without `-ThinkOn` to go back to the PC alone.
@@ -201,3 +214,4 @@ Run it again without `-ThinkOn` to go back to the PC alone.
 | `web/index.html` | the 3D town and Otto's journal |
 | `LESSONS.md` | what we learned: what to do and what not to do |
 | `deploy/windows/` | install and uninstall scripts for a 24/7 Windows PC |
+| `sim/lend.py`, `deploy/linux/` | lend a laptop's model to Otto, with an off switch |
