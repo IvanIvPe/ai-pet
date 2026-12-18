@@ -44,6 +44,12 @@ class Memory:
     def log(self, minute: float, kind: str, text: str) -> None:
         self._q("INSERT INTO events (minute, kind, text) VALUES (?,?,?)", (minute, kind, text))
 
+    def finished_steps(self) -> list[str]:
+        """Names of all goal steps he ever finished, from his event log."""
+        with self.lock:
+            rows = self.db.execute("select text from events where text like 'GOAL step done: %' order by id").fetchall()
+        return [t[len("GOAL step done: "):].split(". Next: ")[0] for (t,) in rows]
+
     def recent(self, n: int = 10) -> list[tuple[float, str, str]]:
         return self._q("SELECT minute, kind, text FROM events ORDER BY id DESC LIMIT ?", (n,))[::-1]
 

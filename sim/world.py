@@ -543,8 +543,8 @@ class World:
                                     f"took off {', '.join(off)}" if off else "") if x) or "changed nothing"
         return f"{did}. You are now wearing: {self.wearing()}"
 
-    def _upgrade_boat(self, step_name: str) -> None:
-        about_boat = "boat" in f"{self.goal['title']} {step_name}".lower()
+    def upgrade_boat(self, step_name: str, title: str = "") -> None:
+        about_boat = "boat" in f"{title} {step_name}".lower()
         if "boat" not in self.built or not about_boat or GETTING.search(step_name):
             return
         for what, words in BOAT_UPGRADES.items():
@@ -559,7 +559,7 @@ class World:
             return f"could not finish '{step['name']}': not enough acorns"
         self.acorns -= step["cost"]
         self.goal["step"] += 1
-        self._upgrade_boat(step["name"])
+        self.upgrade_boat(step["name"], self.goal["title"])
         self.joy = clamp(self.joy + 10)
         if self.goal_step():
             nxt = self.goal_step()

@@ -72,6 +72,8 @@ class Runner:
         self.state_path = os.path.join(DATA, "state.json")
         self.w = World.load(self.state_path)
         self.mem = Memory(os.path.join(DATA, "memory.db"))
+        for step in self.mem.finished_steps():       # boat work from before upgrades were recorded
+            self.w.upgrade_boat(step)
         self.dropped_goal = self.w.drop_bad_goal()   # reported once the log is set up
         self.no_llm = args.no_llm
         self.background = False       # live mode: think without stopping the clock
