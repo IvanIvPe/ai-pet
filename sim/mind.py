@@ -17,7 +17,7 @@ import urllib.parse
 import urllib.request
 
 from .memory import Memory
-from .world import MOVES, PLACES, WARDROBE, World, clock, period
+from .world import HUNGRY, MOVES, PLACES, WARDROBE, World, clock, period
 
 def _ollama_url(raw: str) -> str:
     """OLLAMA_HOST may be '0.0.0.0:11434' (a listen address) or a full URL."""
@@ -254,6 +254,9 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
         lines.append(f"- [{clock(minute)}] {text}")
 
     lines.append(f"\nWHAT JUST HAPPENED: {trigger}")
+    late = period(w.minutes) == "night" or w.hour >= 21
+    if w.hunger < HUNGRY and w.energy > 25 and not late and w.goal_hint():
+        lines.append(f"\n{w.goal_hint()}")          # last, where a small model notices it
     lines.append("\nNow choose your next 1-3 moves.")
     return "\n".join(lines)
 
@@ -340,7 +343,7 @@ Now, in your own voice:
 Only use what really happened above.""")
     needs_goal = w is not None and w.goal is None
     if needs_goal:
-        done = "; ".join(w.done_goals[-5:])
+        done = "; ".join(w.done_goals[-12:])
         lines.append(
             "\nYou have no goal right now" + (f" (goals you already reached: {done})" if done else "") + ".\n"
             "next_goal: choose a NEW project you would love to finish in the next few days: making, "

@@ -47,6 +47,12 @@ from something that really happened here. Add to it when something new bites.
 - **A new plan must not undo progress.** Replanning restarted his walk home from
   the beginning each time, so he never reached his food.
 
+- **Say when something is ready, with the exact moves, at the end of the prompt.**
+  He had the paint, but went to the library to read about painting.
+- **Use one check for repeats everywhere.** The model's goals went through
+  `goal_problem()`, but the ready-made ones were compared by exact title, so he
+  built the same bench twice.
+
 ## Running 24/7 on Windows
 
 - **Stopping the scheduled task does not stop Python.** It only ends `cmd.exe`;

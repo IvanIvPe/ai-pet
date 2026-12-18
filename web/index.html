@@ -1089,6 +1089,40 @@ const boatParts = {};
   const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.lineTo(0, 1.9); shape.lineTo(1.2, 0.1); shape.lineTo(0, 0);
   const sail = mesh(new THREE.ShapeGeometry(shape), new THREE.MeshStandardMaterial({ color: 0xfffdf6, side: THREE.DoubleSide, roughness: 0.9 }), 0.05, 1.0, 0);
   boatParts.sail.add(sail);
+  // what he adds later, one group per upgrade (world.py: BOAT_UPGRADES)
+  const red = mat(0xd9574a), cream = mat(0xfff3d6), blue = mat(0x4f8fc4);
+  const up = boatParts.upgrades = {};
+  for (const k of ["paint", "lights", "windows", "name", "flag"]) boat.add(up[k] = new THREE.Group());
+  for (const s of [-1, 1]) {                      // painted planks over both sides of the hull
+    const coat = (pts, m, off) => {
+      const sh = new THREE.Shape(); pts.forEach(([x, y], i) => i ? sh.lineTo(x, y) : sh.moveTo(x, y));
+      const g = new THREE.ExtrudeGeometry(sh, { depth: 0.03, bevelEnabled: false }); g.translate(0, 0, -0.015);
+      up.paint.add(mesh(g, m, 0, 0.05, s * (0.61 + off)));
+    };
+    coat([[-1.3, 0.8], [-1.05, 0], [0.9, 0], [1.5, 0.95]], red, 0);
+    coat([[-1.27, 0.68], [-1.2, 0.48], [1.2, 0.48], [1.4, 0.8]], cream, 0.02);
+  }
+  up.paint.add(mesh(new THREE.BoxGeometry(0.06, 0.8, 1.26), red, -1.2, 0.46, 0));
+  up.paint.children.at(-1).rotation.z = 0.3;
+  up.windows.add(mesh(new THREE.BoxGeometry(0.75, 0.62, 0.85), cream, -0.72, 1.12, 0),
+                 mesh(new THREE.BoxGeometry(0.92, 0.1, 1.02), blue, -0.72, 1.47, 0));
+  for (const s of [-1, 1]) {
+    const pane = mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.04, 14), lampMat, -0.72, 1.14, s * 0.44);
+    const rim = mesh(new THREE.TorusGeometry(0.16, 0.035, 6, 16), dark, -0.72, 1.14, s * 0.45);
+    pane.rotation.x = Math.PI / 2; up.windows.add(pane, rim);
+  }
+  for (const [x0, y0, x1, y1, n] of [[0, 3.1, 1.5, 1.05, 6], [0, 3.1, -1.28, 0.9, 6]])   // a string of lights
+    for (let i = 1; i <= n; i++) {
+      const f = i / (n + 1);
+      up.lights.add(mesh(new THREE.IcosahedronGeometry(0.09, 1), lampMat, x0 + (x1 - x0) * f, y0 + (y1 - y0) * f - Math.sin(f * Math.PI) * 0.18, 0));
+    }
+  for (const s of [-1, 1]) {
+    const plate = mesh(new THREE.PlaneGeometry(0.95, 0.26), new THREE.MeshStandardMaterial({ map: signTex("OTTO", "#fff6e0", "#6b4a33"), roughness: 0.9 }), 0.35, 0.36, s * 0.66);
+    if (s < 0) plate.rotation.y = Math.PI;
+    up.name.add(plate);
+  }
+  const flagShape = new THREE.Shape(); flagShape.moveTo(0, 0); flagShape.lineTo(-0.7, 0.2); flagShape.lineTo(0, 0.4);
+  up.flag.add(mesh(new THREE.ShapeGeometry(flagShape), new THREE.MeshStandardMaterial({ color: 0xf2b632, side: THREE.DoubleSide, roughness: 0.9 }), 0, 2.75, 0));
   boat.add(boatParts.planks, boatParts.hull, boatParts.sail);
   boat.visible = false;
   scene.add(boat);
@@ -1096,14 +1130,16 @@ const boatParts = {};
 let boatKey = "";
 function updateBuilt(s) {
   const built = (s.built || []).includes("boat");
-  const step = s.goal && s.goal.title.includes("boat") ? s.goal.step : (built ? 4 : 0);
-  const key = `${built}-${step}`;
+  const step = built ? 4 : s.goal?.key === "boat" ? s.goal.step : 0;   // "fix my boat" does not unbuild it
+  const added = s.upgrades || [];
+  const key = `${built}-${step}-${added}`;
   if (key === boatKey || !places.studio || !places.pond) return;
   boatKey = key;
   boat.visible = built || step >= 1;
   boatParts.planks.visible = step === 1;
   boatParts.hull.visible = step >= 2;
   boatParts.sail.visible = step >= 3;
+  for (const [name, g] of Object.entries(boatParts.upgrades)) g.visible = built && added.includes(name);
   boat.userData.sailing = built;
   const at = built ? places.pond.group.position : places.studio.group.position;
   boat.position.set(at.x + (built ? 2.8 : -1.2), built ? 0.25 : 0, at.z + (built ? 0.6 : 4.6));

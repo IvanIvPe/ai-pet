@@ -19,7 +19,7 @@ PLACES = {
     "library": {"pos": (8, 8),   "desc": "a small library full of old picture books", "tags": {"books"}, "open": (9, 18)},
 }
 
-STARVING = 90        # hunger from here on: food comes before every other plan
+HUNGRY = 80          # hunger from here on: he notices it, and food comes before every other plan
 
 MOVES = {
     "walk_to": "walk_to(place): go somewhere. Places: " + ", ".join(PLACES),
@@ -93,7 +93,28 @@ FALLBACK_GOALS = [
          {"name": "buy paper and string", "place": "bakery", "cost": 3},
          {"name": "build the kite frame and paint it", "place": "studio", "cost": 2},
          {"name": "fly the kite over the square", "place": "square", "cost": 0}]},
+    {"key": "birdhouse", "title": "build a birdhouse for the old oak",
+     "why": "the robins have nowhere warm to stay", "steps": [
+         {"name": "buy thin boards from Vesna's woodshed", "place": "bakery", "cost": 4},
+         {"name": "saw and paint the birdhouse", "place": "studio", "cost": 2},
+         {"name": "hang the birdhouse in the oak", "place": "home", "cost": 0}]},
+    {"key": "storybook", "title": "make a picture book about Lindenhollow",
+     "why": "the library has no book about your own town", "steps": [
+         {"name": "study how picture books are made", "place": "library", "cost": 0},
+         {"name": "buy thick paper and thread", "place": "bakery", "cost": 4},
+         {"name": "paint the pages and sew the book", "place": "studio", "cost": 2},
+         {"name": "put the book on the library shelf", "place": "library", "cost": 0}]},
+    {"key": "swing", "title": "hang a swing from the big oak branch",
+     "why": "you want to feel like you are flying", "steps": [
+         {"name": "buy strong rope and a plank", "place": "bakery", "cost": 5},
+         {"name": "sand and paint the seat", "place": "studio", "cost": 1},
+         {"name": "tie the swing to the oak", "place": "home", "cost": 0}]},
 ]
+
+# What finished goal steps can add to his boat; the web view draws each one.
+BOAT_UPGRADES = {"paint": r"paint|colou?r", "lights": r"light|lamp|lantern", "windows": r"window|porthole",
+                 "name": r"\bname|letter", "flag": r"flag|banner"}
+GETTING = re.compile(r"^\s*(get|buy|find|fetch|collect|gather|choose|pick|plan|sketch|design)\b", re.I)
 
 # A goal step must be a piece of a project, not something Otto already does with his
 # everyday moves: the model tends to turn "draw, sell to Vesna, wait" into a goal, and
@@ -106,22 +127,34 @@ CHORE_STEP = re.compile(
 _SMALL_WORDS = {"a", "an", "the", "and", "to", "of", "in", "on", "at", "by", "for", "with", "my", "your",
                 "little", "small", "new", "again", "it", "some",
                 # verbs any project shares: compare what is made, not how
-                "build", "make", "get", "go", "do", "plant", "grow", "fix", "sail", "fly", "paint"}
+                "build", "make", "get", "go", "do", "plant", "grow", "fix", "sail", "fly", "paint",
+                "create", "hang", "put", "set", "up", "decorate", "improve", "repair",
+                # and adjectives that say nothing about what it is
+                "wooden", "wood", "big", "tiny", "cozy", "nice", "beautiful", "pretty", "special", "colorful"}
+_SAME_THING = {"seat": "bench", "chair": "bench", "lamp": "light", "lantern": "light", "signpost": "sign",
+               "sailboat": "boat", "raft": "boat", "birdhouse": "birdhouse", "nestbox": "birdhouse"}
+_IMPROVES = re.compile(r"\b(fix|decorat|improv|repair|paint|add|upgrad)", re.I)
 
 
-def _words(text: str) -> set[str]:
-    return {w.rstrip("s") for w in re.findall(r"[a-z]+", text.lower()) if w not in _SMALL_WORDS}
+def _things(text: str) -> list[str]:
+    found = (w.rstrip("s") for w in re.findall(r"[a-z]+", text.lower()) if w not in _SMALL_WORDS)
+    return [_SAME_THING.get(w, w) for w in found]
 
 
 def goal_problem(title: str, steps: list[dict], done: list[str] = ()) -> str | None:
     """Why a proposed goal is not a real project, or None if it is fine."""
     if not title.strip():
         return "it has no title"
-    new = _words(title)
+    things = _things(title)
+    new = set(things)
     for old in done:
-        old_w = _words(old)
+        old_things = _things(old)
+        old_w = set(old_things)
         same = len(new & old_w)
-        if same >= 2 and same / min(len(new), len(old_w)) >= 0.6:
+        # The first thing named is what gets made: a second bench is a repeat wherever it
+        # stands. Working on something he already has ("decorate my boat") is not.
+        again = bool(things and old_things) and things[0] == old_things[0] and not _IMPROVES.search(title)
+        if again or (new and new == old_w) or (same >= 2 and same / min(len(new), len(old_w)) >= 0.6):
             return f"it is the same as a goal already reached ({old})"
     if len(steps) < 2:
         return "it needs at least 2 steps"
@@ -176,6 +209,7 @@ class World:
     built: list = field(default_factory=list)       # things that now exist in the world ("boat")
     sales: dict = field(default_factory=dict)       # day -> drawings sold to Vesna
     gifts: dict = field(default_factory=dict)       # visitor -> last day they gave an acorn
+    upgrades: list = field(default_factory=list)    # what he added to his boat ("paint", "lights")
     outfit: dict = field(default_factory=lambda: {"head": "beret"})   # slot -> item he wears
 
     # ---------- queries ----------
@@ -212,9 +246,21 @@ class World:
                    f"{missing} more. Earn them first (sell a drawing to Vesna, forage) "
                    "before you walk there to work_on_goal.")
         else:
-            can = f"You have {self.acorns} acorns, so you can do this step now."
+            can = (f"You have {self.acorns} acorns, so you can do this step now. "
+                   "You have everything you need for it.")
+        ready = [s["name"] for s in g["steps"][:g["step"]]]
+        if ready:
+            can += f" Already done, do not do it again: {'; '.join(ready)}."
         return (f"Your goal: {g['title']} ({g.get('why', '')}). Step {g['step'] + 1} of {len(g['steps'])}: "
                 f"{step['name']} at the {step['place']}, {cost}, about {step['minutes']} min. {can}")
+
+    def goal_hint(self) -> str:
+        """The exact moves for a goal step he can do right now, or '' if he cannot."""
+        step = self.goal_step()
+        if not step or self.acorns < step["cost"] or not self.is_open(step["place"]):
+            return ""
+        walk = "" if self.place == step["place"] else f"walk_to({step['place']}), then "
+        return f"Your next goal step is ready: '{step['name']}'. To do it: {walk}work_on_goal()."
 
     def set_goal(self, title: str, why: str, steps: list[dict]) -> bool:
         good = [s for s in steps if s.get("name") and s.get("place") in PLACES][:4]
@@ -244,7 +290,7 @@ class World:
     def set_fallback_goal(self) -> bool:
         """A ready-made project, for when the goal Otto picked at night is not usable."""
         for g in FALLBACK_GOALS:
-            if g["title"] not in self.done_goals:
+            if not goal_problem(g["title"], g["steps"], self.done_goals):
                 self.goal = {**json.loads(json.dumps(g)), "step": 0}
                 for s in self.goal["steps"]:
                     s.setdefault("minutes", 60)
@@ -375,8 +421,8 @@ class World:
         return True, f"started {move}({target}) for ~{left:.0f} min"
 
     def food_first(self, moves: list[dict]) -> list[dict]:
-        """A starving Otto eats before anything else; the rest of his plan follows after it."""
-        if self.hunger < STARVING:
+        """A very hungry Otto eats before anything else; the rest of his plan follows after it."""
+        if self.hunger < HUNGRY:
             return moves
         def has_food(place):
             return "food" in PLACES.get(place, {}).get("tags", ()) and self.is_open(place)
@@ -396,7 +442,7 @@ class World:
         a = self.activity
         walking_to = a["target"] if a and a["move"] == "walk_to" else ""
         spot = walking_to if has_food(walking_to) else self.place if has_food(self.place) else "home"
-        why = "you are starving"
+        why = "you are very hungry"
         if spot != self.place or walking_to == spot:
             first.append({"move": "walk_to", "target": spot, "reason": why})
         first.append({"move": "eat", "target": "", "reason": why})
@@ -497,6 +543,14 @@ class World:
                                     f"took off {', '.join(off)}" if off else "") if x) or "changed nothing"
         return f"{did}. You are now wearing: {self.wearing()}"
 
+    def _upgrade_boat(self, step_name: str) -> None:
+        about_boat = "boat" in f"{self.goal['title']} {step_name}".lower()
+        if "boat" not in self.built or not about_boat or GETTING.search(step_name):
+            return
+        for what, words in BOAT_UPGRADES.items():
+            if what not in self.upgrades and re.search(words, step_name, re.I):
+                self.upgrades.append(what)
+
     def _goal_progress(self) -> str:
         step = self.goal_step()
         if not step:
@@ -505,6 +559,7 @@ class World:
             return f"could not finish '{step['name']}': not enough acorns"
         self.acorns -= step["cost"]
         self.goal["step"] += 1
+        self._upgrade_boat(step["name"])
         self.joy = clamp(self.joy + 10)
         if self.goal_step():
             nxt = self.goal_step()
@@ -560,7 +615,7 @@ class World:
             events.append(f"started sleep() for ~{left:.0f} min: you were so tired you fell asleep at the {self.place}")
 
         night_awake = (self.hour >= 22 or self.hour < 5) and not self.asleep
-        for name, cond in (("hungry", self.hunger >= 80), ("exhausted", self.energy <= 15),
+        for name, cond in (("hungry", self.hunger >= HUNGRY), ("exhausted", self.energy <= 15),
                            ("bored", self.boredom >= 75), ("sleepy: it is the middle of the night", night_awake)):
             if cond and not self.flags.get(name):
                 self.flags[name] = True
@@ -590,7 +645,8 @@ class World:
             "here": self.here(), "drawings": self.drawings[-6:], "n_drawings": len(self.drawings),
             "open": {p: self.is_open(p) for p in PLACES},
             "boredom": round(self.boredom), "acorns": self.acorns, "built": self.built,
-            "goal": ({"title": self.goal["title"], "step": self.goal["step"],
+            "upgrades": self.upgrades,
+            "goal": ({"key": self.goal.get("key"), "title": self.goal["title"], "step": self.goal["step"],
                       "steps": [s["name"] for s in self.goal["steps"]],
                       "next": self.goal_step()} if self.goal else None),
             "done_goals": self.done_goals[-3:],
