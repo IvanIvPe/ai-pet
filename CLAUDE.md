@@ -1,0 +1,58 @@
+# Otto (ai-pet): notes for Claude
+
+Otto is a hedgehog who lives on his own in Lindenhollow, a small 3D town. A local
+model (Ollama) chooses his moves; the world, his needs and his memory are plain
+Python. See README.md for how it works and LESSONS.md for what went wrong before.
+Read LESSONS.md before changing anything.
+
+The owner works on this repo from two computers, each with its own Claude
+conversation. This file and LESSONS.md are what those conversations share, so
+keep both up to date when something important changes.
+
+## Rules
+
+- **Commits:** the owner, IvanIvPe, is the only author, committer and
+  contributor. No `Co-Authored-By` lines and no mention of Claude or AI in
+  commit messages or PR descriptions. Check `git config user.name` before the
+  first commit on a machine. Split work into logical commits with plain
+  messages, and push to `main` on origin.
+- **The repository is public:** no `data/`, IP addresses, emails, keys,
+  machine names or visitors' words in commits.
+- **Language:** the owner writes in Serbian; answer in Serbian (Latin script).
+  Code, comments, commit messages and docs are in English.
+- **Otto's life is `data/`.** It is not in git. Never edit it while Otto runs,
+  never delete it, and never run a second live Otto with a copy of it.
+
+## Where things run
+
+- **The Windows PC** runs Otto 24/7: Task Scheduler tasks "Otto" and
+  "Otto - Ollama", set up by `deploy\windows\install.ps1`. His real `data\`
+  is there, with daily backups (`sim/backup.py`). After pulling new code,
+  restart him with `deploy\windows\restart.ps1`; the log is `data\otto.log`.
+- **The Linux laptop** (Radeon iGPU, qwen3:8b about 10 tok/s) lends its model
+  to Otto through the gate `sim/lend.py` (user service `otto-lend`, port
+  11435). The owner switches it with `python3 -m sim.lend off` / `on` or from
+  the app menu. Ollama on the laptop stays on 127.0.0.1.
+- Otto uses the laptop while it answers and the PC's own model otherwise
+  (`OTTO_BRAINS`, set by `install.ps1 -ThinkOn`).
+
+## Working
+
+- Pull before you start, push when you are done, so the other computer's
+  conversation sees the same code.
+- Test on a copy and another port, never on the live Otto:
+  `OTTO_DATA=<temp dir> python3 -m sim.run --no-llm --port 8766`, or
+  `--test 3000 --port 0` to simulate quickly. `--no-llm` tests only the world;
+  prompt changes need a run with the real model, more than once.
+- On the CPU-only PC, do not run model tests while the live Otto thinks:
+  Ollama answers one request at a time.
+- Stop only the test processes you started.
+
+## Current state
+
+Update this section when it changes.
+
+- Running: Otto on the PC; gate installed on the laptop, lending on.
+- Not done yet: the laptop's firewall rule for port 11435 and
+  `install.ps1 -ThinkOn` on the PC, so the PC is not using the laptop yet.
+- Known weakness: the 8B model sometimes says things he did not do.
