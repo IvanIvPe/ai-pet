@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 from .memory import Memory
-from .world import HUNGRY, MOVES, PLACES, RESTED, WARDROBE, WORN_OUT, World, clock, period
+from .world import HUNGRY, MOVES, PLACES, RESTED, WORN_OUT, World, clock, period
 
 def _ollama_url(raw: str) -> str:
     """OLLAMA_HOST may be '0.0.0.0:11434' (a listen address) or a full URL."""
@@ -388,7 +388,8 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
     lines = [
         f"It is {clock(w.minutes)} ({period(w.minutes)}).",
         f"You are at the {w.place}: {PLACES[w.place]['desc']}.",
-        f"You feel: {w.feeling()}.",
+        f"You feel: {w.feeling()}." + (" You are not tired, so rest() is not possible now."
+                                       if w.energy > RESTED else ""),
         "Open right now: " + (", ".join(p for p in PLACES if w.is_open(p) and PLACES[p].get("open")) or "no shops")
         + ". Your pantry at home always has food.",
     ]
@@ -405,7 +406,8 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
         lines.append(f"After that you had planned: {nxt}. Your new moves will replace this plan, "
                      "so include these again if you still want to do them.")
     lines.append(w.goal_text())
-    lines.append(f"You are wearing: {w.wearing()}. Your wardrobe at home: {', '.join(WARDROBE)}.")
+    lines.append(f"You are wearing: {w.wearing()}. Your wardrobe at home: {', '.join(w.wardrobe())}.")
+    lines.append(w.shop_text())
     if w.drawings:
         last = ", ".join(d["subject"] for d in w.drawings[-3:])
         lines.append(f"You have made {len(w.drawings)} drawings so far (latest: {last}); "
@@ -436,8 +438,10 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
 
     lines.append(f"\nWHAT JUST HAPPENED: {trigger}")
     late = period(w.minutes) == "night" or w.hour >= 21
-    if w.hunger < HUNGRY and w.energy > 25 and not late and w.goal_hint():
-        lines.append(f"\n{w.goal_hint()}")          # last, where a small model notices it
+    if w.hunger < HUNGRY and w.energy > 25 and not late:
+        hint = w.goal_hint() or w.shop_hint()       # last, where a small model notices it
+        if hint:
+            lines.append(f"\n{hint}")
     lines.append("\nNow choose your next 1-3 moves.")
     return "\n".join(lines)
 
@@ -587,6 +591,9 @@ def fallback(w: World, speakers: list[str] = ()) -> dict:
         moves = go(step["place"], "work_on_goal")
     elif step and w.unsold() and w.is_open("bakery") and w.sales.get(str(w.day), 0) < 2:
         moves = go("bakery", "sell")
+    elif w.shop_hint() and random.random() < 0.3:
+        moves = go("bakery", "buy")
+        moves[-1]["target"] = random.choice(list(w.can_buy()))
     elif step and random.random() < 0.4:
         moves = go(random.choice(["home", "pond"]), "forage")
     else:

@@ -67,6 +67,13 @@ from something that really happened here. Add to it when something new bites.
   `goal_problem()`, but the ready-made ones were compared by exact title, so he
   built the same bench twice.
 
+- **A move that is always allowed becomes a habit.** He rested up to seven times a
+  day with plenty of energy, because "I should rest a bit" is an easy answer, and
+  his diary's "I am tired" fed it. The world now refuses rest() above 60 energy and
+  an early bedtime, and names other moves. The energy drain itself was fine.
+- **Check that the ready-made goals have not run out.** He had finished all six and
+  his own ideas were repeats, so he had 91 acorns, no goal and nothing to buy.
+
 ## Running 24/7 on Windows
 
 - **Stopping the scheduled task does not stop Python.** It only ends `cmd.exe`;

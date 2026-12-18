@@ -41,6 +41,8 @@ MOVES = {
     "dress":   "dress(clothes): put on or take off clothes from your wardrobe. Only at home. "
                "Name one or more things, e.g. 'straw hat, red scarf'; naming something you already "
                "wear takes it off; 'nothing' takes everything off.",
+    "buy":     "buy(thing): buy something for yourself at Vesna's shop in the bakery while it is open (07-20). "
+               "Only things she has today.",
 }
 
 # Otto's wardrobe at home: item -> slot. One item per slot; the web view draws each one.
@@ -51,17 +53,43 @@ WARDROBE = {
     "painter's apron": "body",
 }
 
+# What Vesna sells besides food. Clothes join his wardrobe and things stand in his yard for
+# good (the web view draws each one); treats are gone once he has had them.
+SHOP_CLOTHES = {                      # item -> (price, slot)
+    "wizard hat": (12, "head"), "golden crown": (25, "head"), "green scarf": (7, "neck"),
+    "sunglasses": (9, "face"), "yellow vest": (15, "body"),
+}
+SHOP_THINGS = {                       # item -> price
+    "garden gnome": 8, "flower pots": 6, "toy windmill": 12, "stone birdbath": 10,
+    "string lights": 14, "stone hedgehog statue": 20,
+}
+SHOP_TREATS = {                       # item -> (price, hunger it takes away, joy)
+    "cinnamon bun": (2, 20, 8), "hot chocolate": (2, 8, 10), "acorn cake": (4, 35, 14),
+    "bag of duck food": (2, 0, 12),
+}
+PRICES = {**{i: p for i, (p, _) in SHOP_CLOTHES.items()}, **SHOP_THINGS,
+          **{i: t[0] for i, t in SHOP_TREATS.items()}}
+BUYS_PER_DAY = 2                      # so that savings last and every day can bring something
 
-def clothes_named(target: str) -> list[str] | None:
+
+def named_in(target: str, items) -> str | None:
+    """The item a target names: "the gnome" is the garden gnome. None if it names none."""
+    t = target.lower().replace("\u2019", "'")
+    words = set(re.findall(r"[a-z']+", t))
+    return (next((i for i in items if i in t), None)
+            or next((i for i in items if i.split()[-1] in words), None))
+
+
+def clothes_named(target: str, wardrobe=WARDROBE) -> list[str] | None:
     """The wardrobe items a dress() target names. [] means 'nothing'; None means none matched."""
     t = target.lower().replace("’", "'")
     if re.search(r"\b(nothing|undress|everything off|take (it all|everything) off)\b", t):
         return []
-    found = [item for item in WARDROBE if item in t]
+    found = [item for item in wardrobe if item in t]
     if not found:          # "my scarf", "a hat": the first item whose last word is named
         words = set(re.findall(r"[a-z']+", t))
-        found = [next(i for i in WARDROBE if i.split()[-1] == w)
-                 for w in words if any(i.split()[-1] == w for i in WARDROBE)]
+        found = [next(i for i in wardrobe if i.split()[-1] == w)
+                 for w in words if any(i.split()[-1] == w for i in wardrobe)]
     return found or None
 
 SALES_PER_DAY = 2
@@ -114,6 +142,29 @@ FALLBACK_GOALS = [
          {"name": "buy strong rope and a plank", "place": "bakery", "cost": 5},
          {"name": "sand and paint the seat", "place": "studio", "cost": 1},
          {"name": "tie the swing to the oak", "place": "home", "cost": 0}]},
+    # bigger projects, for when he has savings
+    {"key": "treehouse", "title": "build a treehouse in the old oak",
+     "why": "you want to see the whole town from above", "steps": [
+         {"name": "buy a stack of boards from Vesna's woodshed", "place": "bakery", "cost": 15},
+         {"name": "cut the walls and the round window", "place": "studio", "cost": 5},
+         {"name": "build the treehouse in the oak", "place": "home", "cost": 5},
+         {"name": "hang a rope ladder and move in some cushions", "place": "home", "cost": 5}]},
+    {"key": "telescope", "title": "make a telescope to look at the stars",
+     "why": "you wonder what the stars look like up close", "steps": [
+         {"name": "study the stars in an old picture book", "place": "library", "cost": 0},
+         {"name": "buy two glass lenses", "place": "bakery", "cost": 14},
+         {"name": "make the tube and the stand", "place": "studio", "cost": 6}]},
+    {"key": "theatre", "title": "make a puppet theatre for the square",
+     "why": "Lindenhollow has never had a show", "steps": [
+         {"name": "buy cloth, buttons and wood", "place": "bakery", "cost": 12},
+         {"name": "sew the puppets", "place": "studio", "cost": 4},
+         {"name": "paint the stage", "place": "studio", "cost": 4},
+         {"name": "open the curtain for the first time", "place": "square", "cost": 0}]},
+    {"key": "weathervane", "title": "make a weathervane shaped like a duck",
+     "why": "you want to know where the wind comes from", "steps": [
+         {"name": "buy a sheet of copper", "place": "bakery", "cost": 10},
+         {"name": "cut and polish the copper duck", "place": "studio", "cost": 3},
+         {"name": "fix it to your roof", "place": "home", "cost": 0}]},
 ]
 
 # What finished goal steps can add to his boat; the web view draws each one.
@@ -216,6 +267,8 @@ class World:
     gifts: dict = field(default_factory=dict)       # visitor -> last day they gave an acorn
     upgrades: list = field(default_factory=list)    # what he added to his boat ("paint", "lights")
     outfit: dict = field(default_factory=lambda: {"head": "beret"})   # slot -> item he wears
+    owned: list = field(default_factory=list)       # clothes and things he bought, oldest first
+    bought: dict = field(default_factory=dict)      # today -> what he bought today
 
     # ---------- queries ----------
     @property
@@ -379,8 +432,10 @@ class World:
         if move == "dress":
             if self.place != "home":
                 return "your wardrobe is at home: walk_to(home) first, then dress()"
-            if clothes_named(target) is None:
-                return f"you have no '{target}'; your wardrobe has: {', '.join(WARDROBE)}"
+            if clothes_named(target, self.wardrobe()) is None:
+                return f"you have no '{target}'; your wardrobe has: {', '.join(self.wardrobe())}"
+        if move == "buy":
+            return self._buy_problem(target)
         if move == "talk" and target not in self.here():
             return self._talk_hint(target)
         if move == "continue":
@@ -433,7 +488,7 @@ class World:
             left = self.goal_step()["minutes"]
         else:
             left = {"eat": 15, "draw": 45, "read": 30, "talk": 3, "rest": 20, "sell": 10, "forage": 40,
-                    "dress": 5}[move]
+                    "dress": 5, "buy": 10}[move]
         self.activity = {"move": move, "target": target, "left": left, "total": left, "reason": reason}
         if move == "walk_to":
             self.activity["from"] = self.place
@@ -535,20 +590,105 @@ class World:
             return self._goal_progress()
         if move == "dress":
             return self._dress(target)
+        if move == "buy":
+            return self._buy(target)
         if move == "sleep":
             return "woke up"
         return f"finished {move}"
+
+    # ---------- shopping ----------
+    def wardrobe(self) -> dict:
+        """item -> slot for everything he can wear, with the clothes he bought."""
+        return {**WARDROBE, **{i: SHOP_CLOTHES[i][1] for i in self.owned if i in SHOP_CLOTHES}}
+
+    def stock(self) -> dict:
+        """What Vesna has today (item -> price): two things he does not own yet and two treats."""
+        dice = random.Random(self.day)               # the same all day, also after a restart
+        lasting, treats = [*SHOP_CLOTHES, *SHOP_THINGS], list(SHOP_TREATS)
+        dice.shuffle(lasting)
+        dice.shuffle(treats)
+        new = [i for i in lasting if i not in self.owned][:2]
+        return {i: PRICES[i] for i in new + treats[:2]}
+
+    def spare(self) -> int:
+        """Acorns he can spend without taking them from the rest of his goal."""
+        steps = self.goal["steps"][self.goal["step"]:] if self.goal else []
+        return self.acorns - sum(s["cost"] for s in steps)
+
+    def bought_today(self) -> list[str]:
+        return self.bought.get(str(self.day), [])
+
+    def can_buy(self) -> dict:
+        """Today's things he can afford and may still buy."""
+        if len(self.bought_today()) >= BUYS_PER_DAY:
+            return {}
+        return {i: p for i, p in self.stock().items() if p <= self.spare()}
+
+    def shop_text(self) -> str:
+        sells = ", ".join(f"{i} ({p} acorns)" for i, p in self.stock().items())
+        things = [i for i in self.owned if i in SHOP_THINGS]
+        return (f"You have {self.acorns} acorns. Vesna's shop in the bakery has today: {sells}."
+                + (f" In your yard stand things you bought: {', '.join(things)}." if things else ""))
+
+    def shop_hint(self) -> str:
+        """The exact moves for buying something today, or '' if there is nothing for him."""
+        had = self.bought_today()
+        if not self.is_open("bakery") or any(i not in SHOP_TREATS for i in had):
+            return ""
+        can = self.can_buy()                         # things to keep first: a treat he finds by himself
+        can = [i for i in can if i not in SHOP_TREATS] or ([] if had else list(can))
+        if not can:
+            return ""
+        walk = "" if self.place == "bakery" else "walk_to(bakery), then "
+        return (f"You have acorns to spare, and they are for enjoying. You could buy: {', '.join(can)}. "
+                f"If you would like one: {walk}buy() with its name.")
+
+    def _buy_problem(self, target: str) -> str | None:
+        if self.place != "bakery":
+            return "Vesna's shop is in the bakery: walk_to(bakery) first, then buy()"
+        if not self.is_open("bakery"):
+            return "the shop is closed now; it opens at 07:00"
+        if len(self.bought_today()) >= BUYS_PER_DAY:
+            return f"you already bought {BUYS_PER_DAY} things today; come back tomorrow"
+        stock = self.stock()
+        item = named_in(target, stock)
+        if not item:
+            have = named_in(target, self.owned)
+            return ((f"you already have the {have}" if have else f"Vesna does not have '{target}' today")
+                    + f"; today she has: {', '.join(stock)}")
+        if self.acorns < stock[item]:
+            return (f"the {item} costs {stock[item]} acorns and you have only {self.acorns}; "
+                    "sell a drawing or forage first")
+        return None
+
+    def _buy(self, target: str) -> str:
+        item = named_in(target, self.stock())
+        if not item or self.acorns < PRICES[item]:   # midnight or a goal came in between
+            return "left the shop without buying anything"
+        self.acorns -= PRICES[item]
+        self.bought = {str(self.day): [*self.bought_today(), item]}
+        paid = f"bought the {item} from Vesna for {PRICES[item]} acorns (you have {self.acorns})"
+        if item in SHOP_TREATS:
+            _, food, joy = SHOP_TREATS[item]
+            self.hunger, self.joy = clamp(self.hunger - food), clamp(self.joy + joy)
+            return paid + (" and fed the ducks with it" if "duck" in item else " and enjoyed it")
+        self.owned.append(item)
+        self.joy = clamp(self.joy + 15)
+        if item in SHOP_CLOTHES:
+            self.outfit[SHOP_CLOTHES[item][1]] = item
+            return paid + f" and put it on. You are now wearing: {self.wearing()}"
+        return paid + "; it stands in your yard at home now"
 
     def wearing(self) -> str:
         return ", ".join(self.outfit.values()) or "nothing but your spines"
 
     def _dress(self, target: str) -> str:
-        items = clothes_named(target) or []
+        items = clothes_named(target, self.wardrobe()) or []
         on, off = [], []
         if not items:
             off, self.outfit = list(self.outfit.values()), {}
         for item in items:
-            slot = WARDROBE[item]
+            slot = self.wardrobe()[item]
             if self.outfit.get(slot) == item:
                 del self.outfit[slot]
                 off.append(item)
@@ -670,6 +810,7 @@ class World:
                       "next": self.goal_step()} if self.goal else None),
             "done_goals": self.done_goals[-3:],
             "outfit": list(self.outfit.values()),
+            "things": [i for i in self.owned if i in SHOP_THINGS],
         }
 
     # ---------- persistence ----------

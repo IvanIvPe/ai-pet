@@ -51,6 +51,10 @@ a [three.js](https://threejs.org) page.
 - **Clothes:** his wardrobe at home has hats, scarves, a bow tie, round
   glasses and a painter's apron. He decides himself what to wear with the
   `dress()` move, and the 3D Otto wears it.
+- **Vesna's shop:** with `buy()` he spends spare acorns at the bakery. Each day she
+  has two lasting things he does not own (new clothes, or things for his yard such
+  as a garden gnome or string lights) and two treats. He buys at most two a day,
+  and the page shows what he owns.
 - **Drawings:** everything he draws hangs in a gallery on the page ("See his
   drawings"), drawn in crayon from what he chose to draw.
 - **Memory:** raw events during the day; at night the model picks what to
