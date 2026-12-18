@@ -27,6 +27,10 @@ from something that really happened here. Add to it when something new bites.
 - **Measure whole decisions, not only tokens per second.** On the laptop the GPU
   writes slower than the CPU (9 vs 14 tok/s) but reads four times faster, so a
   real decision took 9 s on the GPU and 26 s on the CPU.
+- **The NPU is not faster here.** FastFlowLM ran qwen3:8b on the laptop's NPU
+  with a working JSON schema, but a decision took 13 s against 9 s on the GPU:
+  it reads slower (about 170 vs 290 tok/s) and writes about as fast, because
+  all three share the same memory.
 - **A model loaded with `num_gpu: 0` stays on the CPU** for every later request
   until it is unloaded (`keep_alive: 0`). Unload it after such a test.
 

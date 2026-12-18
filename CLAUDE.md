@@ -70,5 +70,8 @@ Update this section when it changes.
   Check with `ollama ps`: PROCESSOR should say 100% GPU. Measured with real
   decisions: GPU median 9 s, CPU 26 s; the nightly review was faster on the CPU
   (21 s vs 35 s), but it runs once a night.
-- Not tried yet: the laptop's NPU (needs Lemonade/FastFlowLM, not Ollama).
+- The laptop's NPU was tried on 2026-12-18 with FastFlowLM 1.0.16 (qwen3:8b,
+  JSON schema works): a decision took a median of 13 s against 9 s on the GPU
+  (NPU reading about 170 tok/s, writing about 8-9 tok/s), so Otto stays on the
+  GPU through Ollama. The NPU would only be worth it to keep the GPU free.
 - Known weakness: the 8B model sometimes says things he did not do.
