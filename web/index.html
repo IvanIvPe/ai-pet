@@ -1214,7 +1214,15 @@ function showMind(m) {
     el.className = "down";
     el.textContent = `Instincts only since ${m.since.split(", ").pop()}: the model (${m.model}) is not answering`;
     el.title = m.error;
-  } else if (m.ok) { el.className = "ok"; el.textContent = `Thinking with ${m.model}`; el.title = ""; }
+  } else if (m.ok) {
+    el.className = "ok";
+    const brains = m.brains || [];
+    const first = brains[0];
+    let where = m.brain && brains.length > 1 ? ` on ${m.brain}` : "";
+    if (first && m.brain && m.brain !== first.name) where += ` (${first.name} is away)`;
+    el.textContent = `Thinking with ${m.model}${where}`;
+    el.title = brains.map(b => `${b.name}: ${b.up === false ? "away" : "ready"}`).join(", ");
+  }
   else { el.className = ""; el.textContent = `Waiting for his first thought (${m.model})`; el.title = ""; }
 }
 

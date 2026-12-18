@@ -12,6 +12,8 @@ import os
 import random
 import re
 import select
+import socket
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -41,6 +43,7 @@ def _keep_alive(raw):
 KEEP_ALIVE = _keep_alive(os.environ.get("OTTO_KEEP_ALIVE", "30m"))   # -1 keeps the model loaded forever (24/7 server)
 MODEL = os.environ.get("OTTO_MODEL", "qwen3:8b")
 EMBED_MODEL = os.environ.get("OTTO_EMBED_MODEL", "nomic-embed-text")
+REVIEW_WAIT = float(os.environ.get("OTTO_REVIEW_WAIT", "300"))   # s the nightly review waits for the first brain
 HERE = os.path.dirname(__file__)
 CHARACTER = os.environ.get("OTTO_CHARACTER") or os.path.join(HERE, "character.md")
 RECALL_SLOT = "{{RECALL}}"
@@ -102,16 +105,104 @@ NIGHT_SCHEMA = {
 }
 
 
+# ---------------------------------------------------------------- brains
+class Brain:
+    """One Ollama server Otto can think with.
+
+    OTTO_BRAINS lists them in order of preference, separated by commas:
+        laptop=http://my-laptop:11434, this PC=http://127.0.0.1:11434
+    Each entry is [name=]url[#model]. Without OTTO_BRAINS there is one brain: OLLAMA_HOST.
+    Otto uses the first brain that answers, so a laptop can do the thinking while it is
+    open and the always-on PC takes over when it is closed or away.
+    """
+    CONNECT = 4        # s to open a connection: a closed or sleeping laptop must not stall him
+    UP_FOR = 30        # s a good check is trusted
+    DOWN_FOR = 60      # s before a brain that failed is asked again
+
+    def __init__(self, spec: str):
+        spec = spec.strip()
+        m = re.match(r"^([^=/:]+)=(.+)$", spec)
+        name, spec = (m.group(1).strip(), m.group(2).strip()) if m else (None, spec)
+        spec, _, model = spec.partition("#")
+        self.url = _ollama_url(spec)
+        self.model = model.strip() or MODEL
+        host = urllib.parse.urlsplit(self.url).hostname or ""
+        self.local = host in ("127.0.0.1", "localhost", "::1")
+        self.name = name or ("this computer" if self.local else host)
+        # A remote machine (your laptop) gets its memory back when Otto stops using it.
+        self.keep_alive = KEEP_ALIVE if self.local else "30m"
+        self.up: bool | None = None
+        self.checked = 0.0
+        self.error = ""
+        self.lock = threading.Lock()
+
+    def available(self) -> bool:
+        with self.lock:
+            age = time.monotonic() - self.checked
+            if self.up is True and age < self.UP_FOR:
+                return True
+            if self.up is False and age < self.DOWN_FOR:
+                return False
+        try:
+            u = urllib.parse.urlsplit(self.url)
+            conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=self.CONNECT)
+            try:
+                conn.request("GET", "/api/tags")
+                resp = conn.getresponse()
+                tags = json.loads(resp.read())
+            finally:
+                conn.close()
+            names = {t.get("name", "") for t in tags.get("models", [])}
+            want = self.model if ":" in self.model else self.model + ":latest"
+            if want not in names:
+                raise RuntimeError(f"{self.model} is not downloaded there (ollama pull {self.model})")
+            self.mark(True)
+        except Exception as e:
+            self.mark(False, e)
+        return bool(self.up)
+
+    def mark(self, up: bool, error=None) -> None:
+        with self.lock:
+            self.up, self.checked = up, time.monotonic()
+            self.error = "" if up else (f"{type(error).__name__}: {error}" if error else "")
+
+    def info(self) -> dict:
+        return {"name": self.name, "model": self.model, "up": self.up, "error": self.error[:200]}
+
+
+def _brains() -> list[Brain]:
+    raw = os.environ.get("OTTO_BRAINS", "").strip()
+    specs = [p for p in raw.split(",") if p.strip()] if raw else [OLLAMA]
+    return [Brain(p) for p in specs]
+
+
+BRAINS = _brains()
+
+
+def describe() -> str:
+    return ", then ".join(f"{b.model} on {b.name}" for b in BRAINS)
+
+
+def wait_for_first(seconds: float, call: "Call | None" = None) -> bool:
+    """Give the preferred brain a while to come back (used before the nightly review)."""
+    if len(BRAINS) < 2:
+        return True
+    deadline = time.monotonic() + seconds
+    while True:
+        if BRAINS[0].available():
+            return True
+        if time.monotonic() >= deadline or (call and call.cancelled):
+            return False
+        time.sleep(min(15, max(0.0, deadline - time.monotonic())))
+
+
 # ---------------------------------------------------------------- model calls
-def _post(path: str, payload: dict, timeout: float) -> dict:
-    req = urllib.request.Request(f"{OLLAMA}{path}", json.dumps(payload).encode(),
-                                 {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
-
-
 class Cancelled(Exception):
     pass
+
+
+class BrainDown(Exception):
+    """The server could not be reached or did not answer: try the next brain."""
 
 
 class Call:
@@ -128,23 +219,30 @@ class Call:
         self.cancelled = True
 
 
-def _post_cancellable(path: str, payload: dict, timeout: float, call: Call) -> dict:
-    if call.cancelled:
+def _request(brain: Brain, path: str, payload: dict, timeout: float, call: Call | None) -> dict:
+    if call and call.cancelled:
         raise Cancelled()
-    u = urllib.parse.urlsplit(OLLAMA)
-    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+    u = urllib.parse.urlsplit(brain.url)
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=Brain.CONNECT)
     try:
-        conn.request("POST", path, json.dumps(payload).encode(), {"Content-Type": "application/json"})
-        # Ollama sends nothing until the answer is done, so wait for the first byte in short
-        # steps (a blocking read cannot be woken from another thread on Windows).
-        deadline = time.monotonic() + timeout
-        while not select.select([conn.sock], [], [], 0.5)[0]:
-            if call.cancelled:
-                raise Cancelled()
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"no answer from the model in {timeout:.0f}s")
-        resp = conn.getresponse()
-        body = resp.read()
+        try:
+            conn.connect()
+            conn.sock.settimeout(timeout)
+            conn.request("POST", path, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+            # Ollama sends nothing until the answer is done, so wait for the first byte in short
+            # steps (a blocking read cannot be woken from another thread on Windows).
+            deadline = time.monotonic() + timeout
+            while not select.select([conn.sock], [], [], 0.5)[0]:
+                if call and call.cancelled:
+                    raise Cancelled()
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"no answer from {brain.name} in {timeout:.0f}s")
+            resp = conn.getresponse()
+            body = resp.read()
+        except (OSError, http.client.HTTPException) as e:     # refused, unreachable, timed out
+            raise BrainDown(f"{type(e).__name__}: {e}") from e
+        if resp.status == 404 or resp.status >= 500:          # model gone, server trouble
+            raise BrainDown(f"HTTP {resp.status}: {body[:200]!r}")
         if resp.status != 200:
             raise RuntimeError(f"HTTP {resp.status}: {body[:200]!r}")
         return json.loads(body)
@@ -152,21 +250,44 @@ def _post_cancellable(path: str, payload: dict, timeout: float, call: Call) -> d
         conn.close()        # on Cancelled this is what tells Ollama to stop
 
 
+def _ask(path: str, make_payload, timeout: float, call: Call | None) -> tuple[dict, Brain]:
+    """Send to the first brain that is up; if it fails on the way, go on to the next one."""
+    errors = []
+    for brain in BRAINS:
+        if not brain.available():
+            errors.append(f"{brain.name}: {brain.error or 'not reachable'}")
+            continue
+        try:
+            return _request(brain, path, make_payload(brain), timeout, call), brain
+        except BrainDown as e:
+            brain.mark(False, e)
+            errors.append(f"{brain.name}: {e}")
+    raise BrainDown("no brain answered (" + "; ".join(errors) + ")")
+
+
 def chat(system: str, user: str, schema: dict, timeout: float = 180, temperature: float = 0.8,
          call: Call | None = None) -> tuple[dict, str]:
-    payload = {
-        "model": MODEL, "stream": False, "think": False, "keep_alive": KEEP_ALIVE, "format": schema,
-        "options": {"temperature": temperature, "num_ctx": 6144},
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-    }
-    out = _post_cancellable("/api/chat", payload, timeout, call) if call else _post("/api/chat", payload, timeout)
+    def payload(brain: Brain) -> dict:
+        return {
+            "model": brain.model, "stream": False, "think": False, "keep_alive": brain.keep_alive,
+            "format": schema, "options": {"temperature": temperature, "num_ctx": 6144},
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        }
+    out, brain = _ask("/api/chat", payload, timeout, call)
     stats = f"{out.get('eval_count', 0)} tok in {out.get('total_duration', 0) / 1e9:.1f}s"
-    return json.loads(out["message"]["content"]), stats
+    if len(BRAINS) > 1:
+        stats += f" on {brain.name}"
+    result = json.loads(out["message"]["content"])
+    result["_brain"] = brain.info()
+    return result, stats
 
 
 def embed(texts: list[str]) -> list[list[float]] | None:
+    # Every brain must use the same EMBED_MODEL, so memories compare across machines.
     try:
-        out = _post("/api/embed", {"model": EMBED_MODEL, "input": texts, "keep_alive": KEEP_ALIVE}, 60)
+        out, _ = _ask("/api/embed",
+                      lambda b: {"model": EMBED_MODEL, "input": texts, "keep_alive": b.keep_alive},
+                      60, None)
         return out["embeddings"]
     except Exception:
         return None
@@ -360,6 +481,9 @@ Only use what really happened above.""")
     else:
         lines.append("\nnext_goal: you already have a goal, so repeat its title and leave steps as they are.")
 
+    # The diary is worth the better brain: give it a few minutes to come back (a laptop
+    # being opened), then use whichever brain is there.
+    wait_for_first(REVIEW_WAIT)
     # Long timeout: on a CPU this answer is long (diary, memories, a goal) and can take minutes.
     result, stats = chat(character(), "\n".join(lines), NIGHT_SCHEMA, timeout=600, temperature=0.6)
 

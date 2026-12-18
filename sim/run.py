@@ -21,7 +21,7 @@ import time
 from . import backup as backups
 from . import mind
 from .memory import Memory
-from .mind import MODEL, consolidate, decide, fallback, perceive
+from .mind import consolidate, decide, fallback, perceive
 from .world import World, clock, goal_problem, period
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -90,8 +90,8 @@ class Runner:
         self.refusals = 0
         # Shown on the page, so a broken model is not hidden in the log.
         # ok: None = not asked yet, True = last call worked, False = it failed.
-        self.mind_status = {"model": mind.MODEL, "ok": None, "error": "", "since": "",
-                            "no_llm": bool(args.no_llm)}
+        self.mind_status = {"model": mind.BRAINS[0].model, "ok": None, "error": "", "since": "",
+                            "no_llm": bool(args.no_llm), "brain": "", "brains": []}
         self.feed = collections.deque(maxlen=80)
         self.listeners: list = []     # callables(dict): the web view
         self.tasks: set[asyncio.Task] = set()
@@ -177,7 +177,7 @@ class Runner:
                     self.set_mind(False, plan["_error"])
                     plan = fallback(w, speakers)
                 else:
-                    self.set_mind(True)
+                    self.set_mind(True, brain=plan.get("_brain"))
             for name in speakers:               # visitors wait for the answer, however long it took
                 w.visitors[name] = w.minutes
             if speakers and not plan.get("say", "").strip():
@@ -210,11 +210,17 @@ class Runner:
         if self.thinking and not self.answering and self.call and not self.call.cancelled:
             self.call.cancel()           # think() says so in the log once the call has stopped
 
-    def set_mind(self, ok: bool, error: str = "") -> None:
+    def set_mind(self, ok: bool, error: str = "", brain: dict | None = None) -> None:
         s = self.mind_status
         if s["ok"] is not ok:
             s["since"] = clock(self.w.minutes)
         s["ok"], s["error"] = ok, error[:200]
+        if brain:
+            if s["brain"] and s["brain"] != brain["name"]:
+                self.emit("event", f"🧠 Otto now thinks on {brain['name']} ({brain['model']})")
+            s["brain"], s["model"] = brain["name"], brain["model"]
+        if len(mind.BRAINS) > 1:
+            s["brains"] = [b.info() for b in mind.BRAINS]
 
     async def start_thinking(self, trigger: str, speakers: list[str] = ()) -> None:
         if not self.background:
@@ -386,7 +392,7 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
         shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         extra = " (also reachable from other devices on your network)" if host in ("0.0.0.0", "::") else ""
         r.emit("event", f"Web view: http://{shown}:{port}{extra}")
-    r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else MODEL}. "
+    r.emit("event", f"Lindenhollow wakes up. Mind: {'instinct only' if r.no_llm else mind.describe()}. "
                     f"Speed: {r.scale:g} game min / real s. Type 'Name: message' to talk.")
     if r.dropped_goal:
         r.emit("goal", f"Otto lets go of '{r.dropped_goal}': it was everyday chores, not a project. "
@@ -444,7 +450,7 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
 
 
 async def test(r: Runner, minutes: int, visits: dict[int, tuple[str, str]]) -> None:
-    r.emit("event", f"Test run: {minutes} game minutes, mind: {'instinct' if r.no_llm else MODEL}")
+    r.emit("event", f"Test run: {minutes} game minutes, mind: {'instinct' if r.no_llm else mind.describe()}")
     for i in range(minutes):
         if i in visits:
             r.visitor_says(*visits[i])
