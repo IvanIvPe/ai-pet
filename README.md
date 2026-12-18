@@ -178,8 +178,9 @@ sudo ufw allow from 192.168.0.0/16 to any port 11435 proto tcp
 ```
 
 **The off switch.** The easiest one is on Otto's page: "Use the laptop: Yes / No".
-It works from your phone too. A thought in progress moves to the PC, and the
-choice survives a restart. Anyone who can open the page can press it.
+It works from your phone too. "No" moves a thought in progress to the PC and takes
+Otto's models out of the laptop's memory; "Yes" loads them again. The choice
+survives a restart. Anyone who can open the page can press it.
 
 The laptop has its own switch as well, which the page cannot override. Switch
 lending off there and Otto cannot use the laptop, whatever the page says.

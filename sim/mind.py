@@ -43,6 +43,7 @@ def _keep_alive(raw):
 KEEP_ALIVE = _keep_alive(os.environ.get("OTTO_KEEP_ALIVE", "30m"))   # -1 keeps the model loaded forever (24/7 server)
 MODEL = os.environ.get("OTTO_MODEL", "qwen3:8b")
 EMBED_MODEL = os.environ.get("OTTO_EMBED_MODEL", "nomic-embed-text")
+NUM_CTX = 6144       # the same everywhere, or Ollama loads the model again
 REVIEW_WAIT = float(os.environ.get("OTTO_REVIEW_WAIT", "300"))   # s the nightly review waits for the first brain
 HERE = os.path.dirname(__file__)
 CHARACTER = os.environ.get("OTTO_CHARACTER") or os.path.join(HERE, "character.md")
@@ -142,6 +143,24 @@ class Brain:
         with self.lock:
             self.off = not on
             self.up, self.error = None, ""       # when switched on again, ask it at once
+        threading.Thread(target=self._load, args=(on,), daemon=True).start()
+
+    def _load(self, on: bool) -> None:
+        """Put Otto's models in that computer's memory, or take them out (about 7 GB)."""
+        for path, payload in (
+                ("/api/generate", {"model": self.model, "options": {"num_ctx": NUM_CTX}}),
+                ("/api/generate", {"model": EMBED_MODEL}) if not on else
+                ("/api/embed", {"model": EMBED_MODEL, "input": "hello"})):
+            if self.off == on:                   # switched back in the meantime
+                return
+            payload["keep_alive"] = self.keep_alive if on else 0
+            try:
+                req = urllib.request.Request(self.url + path, json.dumps(payload).encode(),
+                                             {"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    r.read()
+            except (OSError, http.client.HTTPException):
+                pass                             # away or not lending: nothing to load or free
 
     def available(self) -> bool:
         if self.off:
@@ -290,7 +309,7 @@ def chat(system: str, user: str, schema: dict, timeout: float = 180, temperature
     def payload(brain: Brain) -> dict:
         return {
             "model": brain.model, "stream": False, "think": False, "keep_alive": brain.keep_alive,
-            "format": schema, "options": {"temperature": temperature, "num_ctx": 6144},
+            "format": schema, "options": {"temperature": temperature, "num_ctx": NUM_CTX},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         }
     out, brain = _ask("/api/chat", payload, timeout, call)

@@ -107,6 +107,8 @@ from something that really happened here. Add to it when something new bites.
   simple and without shadows, cap the frame rate, and measure before and after.
 - **Never give two elements on the page the same `id`.** The status line and the
   diary window were both called `mind`, so the diary button did nothing.
+- **"Off" must also free the memory.** The first laptop switch stopped the thinking
+  but left 7 GB of models loaded for half an hour. Check `/api/ps` on that computer.
 
 ## Adding a new move
 
