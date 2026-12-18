@@ -46,7 +46,8 @@ for state in on off; do
 Type=Application
 Name=$name
 Comment=Whether Otto may think with this laptop's model
-Exec=sh -c 'cd "$REPO" && "$PY" -m sim.lend $state'
+Path=$REPO
+Exec=$PY -m sim.lend $state
 Icon=$icon
 Terminal=false
 Categories=Utility;
