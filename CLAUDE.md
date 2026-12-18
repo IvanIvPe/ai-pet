@@ -63,7 +63,8 @@ Update this section when it changes.
 - Tailscale on the PC starts only when the owner logs in to Windows, so after a
   reboot Otto thinks on the PC until then.
 - There are two switches: "Use the laptop" on the page (kept on the PC) and
-  `sim.lend off` on the laptop. Both must be on for Otto to think there.
+  `sim.lend off` on the laptop. Both must be on for Otto to think there. The page
+  checks the laptop every 10 s and says so when it is switched off there.
 - The first nightly review since then took about a minute.
 - Since 2026-12-18 the laptop's Ollama waits for the GPU at boot
   (`deploy/linux/ollama-wait-gpu.conf` in `/etc/systemd/system/ollama.service.d/`).

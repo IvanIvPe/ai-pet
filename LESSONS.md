@@ -123,6 +123,9 @@ from something that really happened here. Add to it when something new bites.
   diary window were both called `mind`, so the diary button did nothing.
 - **"Off" must also free the memory.** The first laptop switch stopped the thinking
   but left 7 GB of models loaded for half an hour. Check `/api/ps` on that computer.
+- **A status on the page needs its own refresh.** The laptop's state was updated
+  only after a thought, so while Otto slept the page went on saying "on laptop"
+  after the owner had switched it off there. `watch_laptop()` now asks every 10 s.
 
 ## Adding a new move
 
