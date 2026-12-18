@@ -20,6 +20,16 @@ from something that really happened here. Add to it when something new bites.
 
 ## The model (small, local, on a CPU)
 
+- **Ollama looks for the GPU only once, when it starts.** On the laptop it
+  started a second before the graphics driver was ready and ran on the CPU all
+  day, three times slower, without any error. Check `ollama ps` after a boot;
+  `deploy/linux/ollama-wait-gpu.conf` makes it wait for the GPU.
+- **Measure whole decisions, not only tokens per second.** On the laptop the GPU
+  writes slower than the CPU (9 vs 14 tok/s) but reads four times faster, so a
+  real decision took 9 s on the GPU and 26 s on the CPU.
+- **A model loaded with `num_gpu: 0` stays on the CPU** for every later request
+  until it is unloaded (`keep_alive: 0`). Unload it after such a test.
+
 - **Output length is what costs time.** Our decisions were about 150 tokens,
   mostly a "reason" for every move. Removing the reasons and limiting the
   thought to 12 words gave about 50 tokens, and writing took 14-20 s instead of

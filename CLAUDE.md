@@ -29,7 +29,8 @@ keep both up to date when something important changes.
   "Otto - Ollama", set up by `deploy\windows\install.ps1`. His real `data\`
   is there, with daily backups (`sim/backup.py`). After pulling new code,
   restart him with `deploy\windows\restart.ps1`; the log is `data\otto.log`.
-- **The Linux laptop** (Radeon iGPU, qwen3:8b about 10 tok/s) lends its model
+- **The Linux laptop** (Radeon 880M iGPU through ROCm; qwen3:8b reads about
+  290 tok/s and writes about 9 tok/s there, a decision takes about 9 s) lends its model
   to Otto through the gate `sim/lend.py` (user service `otto-lend`, port
   11435). The owner switches it with `python3 -m sim.lend off` / `on` or from
   the app menu. Ollama on the laptop stays on 127.0.0.1.
@@ -53,7 +54,8 @@ keep both up to date when something important changes.
 Update this section when it changes.
 
 - Running: Otto on the PC, thinking on the laptop (since 2026-12-18); the first
-  thoughts took 15-22 s there. The PC's own model takes over when the laptop
+  thoughts took 15-22 s there because Ollama had started on the CPU (fixed, see
+  below). The PC's own model takes over when the laptop
   does not answer (tested with a separate process and an address that refuses).
 - The PC reaches the laptop over Tailscale, by its short name: the full
   `.ts.net` name gets a 403. The laptop's firewall allows port 11435 on
@@ -63,4 +65,10 @@ Update this section when it changes.
 - There are two switches: "Use the laptop" on the page (kept on the PC) and
   `sim.lend off` on the laptop. Both must be on for Otto to think there.
 - The first nightly review since then took about a minute.
+- Since 2026-12-18 the laptop's Ollama waits for the GPU at boot
+  (`deploy/linux/ollama-wait-gpu.conf` in `/etc/systemd/system/ollama.service.d/`).
+  Check with `ollama ps`: PROCESSOR should say 100% GPU. Measured with real
+  decisions: GPU median 9 s, CPU 26 s; the nightly review was faster on the CPU
+  (21 s vs 35 s), but it runs once a night.
+- Not tried yet: the laptop's NPU (needs Lemonade/FastFlowLM, not Ollama).
 - Known weakness: the 8B model sometimes says things he did not do.
