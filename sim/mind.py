@@ -148,6 +148,8 @@ class Brain:
 
     def _load(self, on: bool) -> None:
         """Put Otto's models in that computer's memory, or take them out (about 7 GB)."""
+        if on and not self.local:
+            self._ask_to_lend()
         for path, payload in (
                 ("/api/generate", {"model": self.model, "options": {"num_ctx": NUM_CTX}}),
                 ("/api/generate", {"model": EMBED_MODEL}) if not on else
@@ -162,6 +164,16 @@ class Brain:
                     r.read()
             except (OSError, http.client.HTTPException):
                 pass                             # away or not lending: nothing to load or free
+
+    def _ask_to_lend(self) -> None:
+        """The page's "Yes" also switches on the laptop's own switch (sim.lend)."""
+        try:
+            req = urllib.request.Request(self.url + "/lend/on", b"", {"X-Otto": "1"})
+            with urllib.request.urlopen(req, timeout=self.CONNECT) as r:
+                r.read()
+        except (OSError, http.client.HTTPException):
+            pass                                 # away, or plain Ollama without the gate
+        self.check()
 
     def available(self) -> bool:
         if self.off:

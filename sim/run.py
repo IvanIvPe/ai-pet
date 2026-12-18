@@ -242,7 +242,8 @@ class Runner:
         if len(mind.BRAINS) < 2:
             return False
         first, second = mind.BRAINS[:2]
-        if first.off == on:                      # a real change, not a second click
+        shut = "switched off" in first.error     # by the laptop's own switch: "Yes" turns that on too
+        if first.off == on or (on and shut):     # a real change, not a second click
             first.switch(on)
             self.mem.set_meta("laptop_off", "" if on else "1")
             self.emit("event", f"Otto may think on {first.name} again" if on

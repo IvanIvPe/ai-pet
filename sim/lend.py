@@ -13,6 +13,8 @@ While lending is off, it refuses them and Otto thinks on his own PC instead.
     --only-on-power   also refuse while the laptop runs on battery
 
 The switch is a file (~/.config/otto/lend-off), so it survives restarts.
+"Use the laptop: Yes" on Otto's page switches it on too (POST /lend/on with the
+header X-Otto, which a web page from elsewhere cannot send).
 Only private addresses may connect: 10.x, 172.16-31.x, 192.168.x, Tailscale 100.64/10.
 """
 import argparse
@@ -83,17 +85,30 @@ class Gate:
             if not any(ipaddress.ip_address(peer.split("%")[0]) in n for n in ALLOWED):
                 writer.close()
                 return
+            try:
+                head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+            except (asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                return
+            if head.startswith(b"POST /lend/on ") and b"\r\nx-otto:" in head.lower():
+                if is_off():
+                    set_off(False)
+                    print(f"[{time.strftime('%H:%M:%S')}] switched on from Otto's page", flush=True)
+                    asyncio.get_running_loop().run_in_executor(
+                        None, notify, "Switched on from his page: Otto may think on this laptop again.")
+                await self.reply(writer, b"200 OK", '{"ok": true}')
+                return
             closed = why_closed(self.only_on_power)
             if closed:
-                await self.refuse(reader, writer, closed)
+                await self.refuse(writer, closed)
                 return
             try:
                 up_r, up_w = await asyncio.open_connection(*OLLAMA)
             except OSError:
-                await self.refuse(reader, writer, "Ollama is not running on this computer")
+                await self.refuse(writer, "Ollama is not running on this computer")
                 return
             self.open.add(writer)
             try:
+                up_w.write(head)
                 await asyncio.gather(self.pipe(reader, up_w), self.pipe(up_r, writer))
             finally:
                 self.open.discard(writer)
@@ -117,14 +132,13 @@ class Gate:
                 except OSError:
                     pass
 
-    async def refuse(self, reader, writer, why: str) -> None:
-        try:
-            await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)    # read the request first
-        except Exception:
-            pass
-        body = f'{{"error": "{why}"}}'.encode()
-        writer.write(b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n"
-                     b"Content-Length: %d\r\nConnection: close\r\n\r\n%s" % (len(body), body))
+    async def refuse(self, writer, why: str) -> None:
+        await self.reply(writer, b"503 Service Unavailable", f'{{"error": "{why}"}}')
+
+    async def reply(self, writer, status: bytes, text: str) -> None:
+        body = text.encode()
+        writer.write(b"HTTP/1.1 %s\r\nContent-Type: application/json\r\n"
+                     b"Content-Length: %d\r\nConnection: close\r\n\r\n%s" % (status, len(body), body))
         try:
             await writer.drain()
         except OSError:

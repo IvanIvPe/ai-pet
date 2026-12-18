@@ -182,8 +182,8 @@ It works from your phone too. "No" moves a thought in progress to the PC and tak
 Otto's models out of the laptop's memory; "Yes" loads them again. The choice
 survives a restart. Anyone who can open the page can press it.
 
-The laptop has its own switch as well, which the page cannot override. Switch
-lending off there and Otto cannot use the laptop, whatever the page says.
+The laptop has its own switch as well. Switch lending off there and the page
+shows "No"; pressing "Yes" on the page switches it back on, also on the laptop.
 Otto's thought in progress is cut off at once, the graphics chip is free, and he
 thinks on the PC until you switch it back on (he notices within a minute):
 

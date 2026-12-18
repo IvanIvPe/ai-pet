@@ -1217,12 +1217,13 @@ function showMind(m) {
   const lap = !m?.no_llm && m?.brains?.length > 1 ? m.brains[0] : null;
   $("laptop").hidden = !lap;
   if (lap) document.querySelectorAll("#laptop button").forEach(b =>
-    b.setAttribute("aria-pressed", String((b.dataset.on === "true") === !lap.off)));
-  // "Yes" only means Otto may use it; the laptop has a switch of its own.
+    b.setAttribute("aria-pressed", String((b.dataset.on === "true") ===
+      !(lap.off || /switched off/.test(lap.error || "")))));
+  // The laptop has a switch of its own; "Yes" turns that one on as well.
   const shut = lap && !lap.off && lap.up === false;
   $("laptop-note").hidden = !shut;
   if (shut) {
-    const note = /switched off/.test(lap.error) ? "Switched off on the laptop itself. Turn it on there."
+    const note = /switched off/.test(lap.error) ? "Switched off on the laptop. Yes turns it back on."
       : /battery/.test(lap.error) ? "The laptop is on battery, so it is not lending."
       : "The laptop is not answering right now.";
     if ($("laptop-note").textContent !== note) $("laptop-note").textContent = note;
