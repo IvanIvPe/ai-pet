@@ -52,7 +52,13 @@ keep both up to date when something important changes.
 
 Update this section when it changes.
 
-- Running: Otto on the PC; gate installed on the laptop, lending on.
-- Not done yet: the laptop's firewall rule for port 11435 and
-  `install.ps1 -ThinkOn` on the PC, so the PC is not using the laptop yet.
+- Running: Otto on the PC, thinking on the laptop (since 2026-12-18); the first
+  thoughts took 15-22 s there. The PC's own model takes over when the laptop
+  does not answer (tested with a separate process and an address that refuses).
+- The PC reaches the laptop over Tailscale, by its short name: the full
+  `.ts.net` name gets a 403. The laptop's firewall allows port 11435 on
+  `tailscale0`.
+- Tailscale on the PC starts only when the owner logs in to Windows, so after a
+  reboot Otto thinks on the PC until then.
+- Not seen yet: a nightly review on the laptop.
 - Known weakness: the 8B model sometimes says things he did not do.

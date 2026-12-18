@@ -73,6 +73,11 @@ from something that really happened here. Add to it when something new bites.
   then refuses the file. Write JSON with Python.
 - **Use Python from python.org,** not the Microsoft Store version, and open a
   new terminal after installing so it sees the new PATH.
+- **Reach another computer by its short Tailscale name, not its home address.**
+  The two computers were on different networks, where no firewall rule helps,
+  and home addresses change. Ollama answers 403 to the full `.ts.net` name.
+- **If Tailscale says "starting" forever on Windows, check its tray app.** The
+  service was running, but it connected only once the app was started.
 
 ## Keeping his life safe
 
