@@ -1218,10 +1218,11 @@ function showMind(m) {
     el.className = "ok";
     const brains = m.brains || [];
     const first = brains[0];
+    const away = b => /switched off|battery/.test(b.error || "") ? "switched off" : "away";
     let where = m.brain && brains.length > 1 ? ` on ${m.brain}` : "";
-    if (first && m.brain && m.brain !== first.name) where += ` (${first.name} is away)`;
+    if (first && m.brain && m.brain !== first.name) where += ` (${first.name} is ${away(first)})`;
     el.textContent = `Thinking with ${m.model}${where}`;
-    el.title = brains.map(b => `${b.name}: ${b.up === false ? "away" : "ready"}`).join(", ");
+    el.title = brains.map(b => `${b.name}: ${b.up === false ? away(b) : "ready"}`).join(", ");
   }
   else { el.className = ""; el.textContent = `Waiting for his first thought (${m.model})`; el.title = ""; }
 }

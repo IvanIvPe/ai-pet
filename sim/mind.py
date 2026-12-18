@@ -110,7 +110,7 @@ class Brain:
     """One Ollama server Otto can think with.
 
     OTTO_BRAINS lists them in order of preference, separated by commas:
-        laptop=http://my-laptop:11434, this PC=http://127.0.0.1:11434
+        laptop=http://my-laptop:11435, this PC=http://127.0.0.1:11434
     Each entry is [name=]url[#model]. Without OTTO_BRAINS there is one brain: OLLAMA_HOST.
     Otto uses the first brain that answers, so a laptop can do the thinking while it is
     open and the always-on PC takes over when it is closed or away.
@@ -149,9 +149,16 @@ class Brain:
             try:
                 conn.request("GET", "/api/tags")
                 resp = conn.getresponse()
-                tags = json.loads(resp.read())
+                body = resp.read()
             finally:
                 conn.close()
+            if resp.status != 200:         # e.g. 503 from sim.lend: lending is switched off
+                try:
+                    why = json.loads(body).get("error", "")
+                except ValueError:
+                    why = ""
+                raise RuntimeError(why or f"HTTP {resp.status}")
+            tags = json.loads(body)
             names = {t.get("name", "") for t in tags.get("models", [])}
             want = self.model if ":" in self.model else self.model + ":latest"
             if want not in names:
