@@ -19,7 +19,7 @@ import urllib.parse
 import urllib.request
 
 from .memory import Memory
-from .world import HUNGRY, MOVES, PLACES, WARDROBE, World, clock, period
+from .world import HUNGRY, MOVES, PLACES, RESTED, WARDROBE, WORN_OUT, World, clock, period
 
 def _ollama_url(raw: str) -> str:
     """OLLAMA_HOST may be '0.0.0.0:11434' (a listen address) or a full URL."""
@@ -579,7 +579,7 @@ def fallback(w: World, speakers: list[str] = ()) -> dict:
         return {"thought": "(instinct)", "say": f"Oh, hello {here[0]}!",
                 "moves": [{"move": "talk", "target": here[0], "reason": "instinct"}]}
     step = w.goal_step()
-    if w.energy < 25 or (period(w.minutes) == "night" and w.energy < 95):
+    if w.energy < WORN_OUT or (period(w.minutes) == "night" and w.energy < 95):
         moves = go("home", "sleep")
     elif w.hunger > 60:
         moves = go("bakery" if w.is_open("bakery") else "home", "eat")
@@ -600,8 +600,8 @@ def fallback(w: World, speakers: list[str] = ()) -> dict:
             moves = go("library", "read")
         elif choice == "pond" and w.place != "pond":
             moves = [{"move": "walk_to", "target": "pond", "reason": "instinct"},
-                     {"move": "rest", "target": "", "reason": "instinct"}]
-        elif w.boredom < 60:
+                     {"move": "rest" if w.energy <= RESTED else "forage", "target": "", "reason": "instinct"}]
+        elif w.boredom < 60 and w.energy <= RESTED:
             moves = [{"move": "rest", "target": "", "reason": "instinct"}]
         else:
             moves = go("pond", "forage")

@@ -20,15 +20,20 @@ PLACES = {
 }
 
 HUNGRY = 80          # hunger from here on: he notices it, and food comes before every other plan
+RESTED = 60          # above this energy he is not tired, and rest() is refused
+WORN_OUT = 25        # below this he may go to bed at any hour
+BEDTIME = 19         # otherwise the bed waits until this hour
 
 MOVES = {
     "walk_to": "walk_to(place): go somewhere. Places: " + ", ".join(PLACES),
     "eat":     "eat(): eat something. Only at home or at the bakery while it is open (07-20).",
-    "sleep":   "sleep(): sleep until rested. Only at home (or anywhere if exhausted).",
+    "sleep":   "sleep(): sleep until rested. Only at home, and only from 19:00 on "
+               "(earlier only if your energy is below 25).",
     "draw":    "draw(subject): draw something. Only at the studio.",
     "read":    "read(topic): read a picture book. Only at the library while it is open (09-18).",
     "talk":    "talk(person): talk with a visitor who is here (only names under 'Visitors here'; not Vesna). Put your words in 'say'.",
-    "rest":    "rest(): sit down and rest for a while. Anywhere, unless you are too restless.",
+    "rest":    "rest(): sit down for 20 minutes and get some energy back. Anywhere, but only when "
+               "your energy is 60 or less.",
     "sell":    "sell(): sell your newest unsold drawing to Vesna at the bakery while it is open (3 acorns, she buys at most 2 a day).",
     "forage":  "forage(): look for acorns under the oak at home or in the reeds by the pond (you may find 0-2).",
     "work_on_goal": "work_on_goal(): do the next step of your goal. Needs the acorns for that step, at the right place.",
@@ -338,6 +343,10 @@ class World:
                         "and the bakery has some while it is open")
             if self.hunger < 15:
                 return "you are too full to eat"
+        if move == "sleep" and 6 <= self.hour < BEDTIME and self.energy >= WORN_OUT:
+            why = f"it is too early to sleep (bedtime is from {BEDTIME}:00) and you are not worn out"
+            return why + ("; rest() a little instead" if self.energy <= RESTED and self.boredom < 80 else
+                          "; " + self._something_to_do())
         if move == "sleep" and "bed" not in tags and self.energy > 10:
             return "your bed is at home: walk_to(home) first, then sleep()"
         if move == "draw" and "paper" not in tags:
@@ -346,6 +355,8 @@ class World:
             return "there are no books to read here right now"
         if move == "rest" and self.boredom >= 80:
             return "you are far too restless to sit still; go and do something"
+        if move == "rest" and self.energy > RESTED:
+            return f"you are not tired (energy {self.energy:.0f}/100); " + self._something_to_do()
         if move == "sell":
             if self.place != "bakery" or not self.is_open("bakery"):
                 return "Vesna only buys drawings at the bakery while it is open"
@@ -380,6 +391,14 @@ class World:
             if p["move"] != "walk_to" and p.get("at") != self.place:
                 return f"you left the {p.get('at')}, so you cannot go back to {p['move']}() here"
         return None
+
+    def _something_to_do(self) -> str:
+        """For refusals: moves that would really work now, so the model does not just try again."""
+        ideas = ["walk_to(studio) and draw()" if self.place != "studio" else "draw()"]
+        if self.is_open("library"):
+            ideas.append("walk_to(library) and read()" if self.place != "library" else "read()")
+        ideas.append("forage()" if self.place in ("home", "pond") else "walk_to(pond) and forage()")
+        return "do something instead, for example " + ", or ".join(ideas)
 
     def _talk_hint(self, target: str) -> str:
         """talk() only works with visitors. Say what to do instead, or the model keeps trying."""
@@ -591,7 +610,7 @@ class World:
             resting = bool(a and a["move"] == "rest")
             night = self.hour >= 22 or self.hour < 6
             drain = 0.16 if night else 0.08               # staying up at night wears him out
-            self.energy = clamp(self.energy + (0.05 if resting and not night else -drain) * dt)
+            self.energy = clamp(self.energy + (0.5 if resting and not night else -drain) * dt)
             self.joy = clamp(self.joy + (50 - self.joy) * 0.005 * dt - (0.05 * dt if self.hunger > 85 else 0))
 
         move = a["move"] if a else None
