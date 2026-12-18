@@ -37,6 +37,9 @@ MAX_SCALE = 30
 RESTART_FILE = os.path.join(DATA, "restart.request")
 RESTART_CODE = 75
 RESTART_WAIT = 180   # real seconds to let a thought or the nightly review finish first
+# The same way to switch him off: data/stop.request makes him save and exit with 0, and
+# run-otto.cmd then ends too. He stays off until his task is started (or the PC boots).
+STOP_FILE = os.path.join(DATA, "stop.request")
 PORT_BUSY = 3        # exit code: the launcher tries again in 30 s (it may be free by then)
 STUCK_AFTER = 180    # real seconds without a tick: the main loop is stuck, so restart
 
@@ -397,6 +400,17 @@ def watchdog(r: Runner) -> None:
         last = now
 
 
+def take_request(path: str) -> bool:
+    """True if this request file was there; it is removed, so it counts once."""
+    if not os.path.exists(path):
+        return False
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return True
+
+
 async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | None:
     loop = asyncio.get_running_loop()
     lines: asyncio.Queue[str] = asyncio.Queue()
@@ -431,6 +445,8 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
     r.spawn(r.watch_laptop())
     step = 0.5
     restart_at = None        # loop.time() when a restart was asked for
+    stop_at = None           # the same for switching him off, which wins over a restart
+    take_request(STOP_FILE)  # one left from before this start must not switch him off now
     next_backup_check = 0.0
     while True:
         r.beat = time.monotonic()
@@ -439,14 +455,18 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
             next_backup_check = loop.time() + 60
             if backups.due(DATA):
                 r.spawn(r.backup())
-        if restart_at is None and os.path.exists(RESTART_FILE):
-            try:
-                os.remove(RESTART_FILE)
-            except OSError:
-                pass
+        if stop_at is None and take_request(STOP_FILE):
+            stop_at = loop.time()
+            r.emit("event", "Stop requested; Otto will stop as soon as he is not in the middle of a thought.")
+        if stop_at is not None and (
+                not (r.thinking or r.reviewing) or loop.time() - stop_at > RESTART_WAIT):
+            r.emit("event", "Otto is switched off.")
+            r.w.save(r.state_path)
+            return
+        if restart_at is None and take_request(RESTART_FILE):
             restart_at = loop.time()
             r.emit("event", "Restart requested; Otto will restart as soon as he is not in the middle of a thought.")
-        if restart_at is not None and (
+        if stop_at is None and restart_at is not None and (
                 not (r.thinking or r.reviewing) or loop.time() - restart_at > RESTART_WAIT):
             r.emit("event", "Restarting Otto...")
             r.w.save(r.state_path)

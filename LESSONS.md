@@ -80,7 +80,8 @@ from something that really happened here. Add to it when something new bites.
   the old `python.exe` keeps the port. `Stop-Otto` in `common.ps1` ends both.
 - **Admin prompts cannot be approved from a phone.** Anything needed remotely
   must work without admin. That is why Otto restarts himself when
-  `data/restart.request` appears (exit code 75).
+  `data/restart.request` appears (exit code 75), and switches himself off when
+  `data/stop.request` appears (exit code 0).
 - **Don't count on Task Scheduler to restart a crashed program.** The launcher
   loops by itself: 75 = restart now, 0 = stop, anything else = wait 30 s and retry.
 - **`cmd.exe` reads a running `.cmd` file by position.** Never insert or remove

@@ -29,6 +29,8 @@ keep both up to date when something important changes.
   "Otto - Ollama", set up by `deploy\windows\install.ps1`. His real `data\`
   is there, with daily backups (`sim/backup.py`). After pulling new code,
   restart him with `deploy\windows\restart.ps1`; the log is `data\otto.log`.
+  `deploy\windows\stop.ps1` switches him off without administrator rights;
+  `restart.ps1` starts him again.
 - **The Linux laptop** (Radeon 880M iGPU through ROCm; qwen3:8b reads about
   290 tok/s and writes about 9 tok/s there, a decision takes about 9 s) lends its model
   to Otto through the gate `sim/lend.py` (user service `otto-lend`, port

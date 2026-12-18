@@ -137,6 +137,8 @@ and only read the short, changing situation each time.
 Log: `data\otto.log`. After pulling new code, restart Otto with
 `powershell -ExecutionPolicy Bypass -File deploy\windows\restart.ps1` (no
 administrator rights needed: Otto saves and restarts himself).
+`deploy\windows\stop.ps1` switches him off the same way, and `restart.ps1`
+starts him again. He also starts by himself when the PC boots.
 
 **Looking after himself:** if Otto crashes, the launcher starts him again
 after 30 seconds; if his main loop ever hangs, a watchdog restarts him. Once a
