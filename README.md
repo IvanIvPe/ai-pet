@@ -83,7 +83,9 @@ shows his state, `/quit` exits.
 Environment variables: `OTTO_MODEL` (default `qwen3:8b`), `OTTO_EMBED_MODEL`
 (default `nomic-embed-text`), `OTTO_DATA` (where state and memory live,
 default `data/`), `OTTO_KEEP_ALIVE` (how long Ollama keeps the model loaded,
-default `30m`; `-1` = always), `OLLAMA_HOST`.
+default `30m`; `-1` = always), `OLLAMA_HOST`, `OTTO_BRAINS` (several model
+servers in order of preference, see below) and `OTTO_REVIEW_WAIT` (seconds the
+nightly review waits for the first of them, default `300`).
 
 `bench.py` measures how fast your machine runs the model and whether it
 returns valid JSON: `python3 bench.py qwen3:8b 5`.
@@ -147,6 +149,43 @@ folder over before running the installer.
 Otto's page is meant for you and people you trust. Before putting it on the
 open internet, add HTTPS and rate limits in front of it, and expect visitors
 to try to talk him into things.
+
+## Think on your laptop, live on the PC
+
+A laptop with a graphics chip thinks several times faster than a desktop CPU.
+Otto can live on the always-on PC and use the laptop's model whenever the
+laptop is on, and the PC's own model when it is closed or away:
+
+```
+OTTO_BRAINS=laptop=http://my-laptop:11434#qwen3:8b,this PC=http://127.0.0.1:11434#qwen3:4b
+```
+
+Each entry is `[name=]url[#model]`, best first. Otto checks a brain with a
+4-second timeout, so a sleeping laptop costs him a few seconds, not minutes,
+and he asks it again every minute. When the brain changes he says so in the
+log, and the page shows which one he thinks with. The nightly review (diary,
+memories, a new goal) waits up to `OTTO_REVIEW_WAIT` seconds for the first
+brain before it uses another. Every brain needs the same `OTTO_EMBED_MODEL`
+downloaded (`ollama pull nomic-embed-text`), so his memories stay comparable.
+
+**On the laptop (Linux)**, let Ollama listen on the network. Ollama has no
+password, so open the port only to Tailscale and your home network:
+
+```bash
+sudo mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n' | sudo tee /etc/systemd/system/ollama.service.d/listen.conf
+sudo systemctl daemon-reload && sudo systemctl restart ollama
+sudo ufw allow in on tailscale0 to any port 11434 proto tcp
+```
+
+**On the PC**, run the installer again with the laptop's address (its
+Tailscale name, or its IP at home):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -Model qwen3:8b -ThinkOn http://my-laptop:11434
+```
+
+Run it again without `-ThinkOn` to go back to the PC alone.
 
 ## Files
 

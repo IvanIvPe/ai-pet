@@ -17,6 +17,12 @@
     powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
     powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 -Model qwen3:30b-a3b -Scale 2
 
+  Let a faster computer (your laptop) do the thinking while it is on, and this PC
+  take over when it is not:
+    ... install.ps1 -ThinkOn http://my-laptop:11434
+  -ThinkOnModel picks the model there (default qwen3:8b), -ThinkOnName its name on
+  the page (default "laptop"). Run install.ps1 again without -ThinkOn to undo it.
+
   Logs: data\otto.log    Restart (after an update): deploy\windows\restart.ps1
 #>
 param(
@@ -24,6 +30,9 @@ param(
     [string]$EmbedModel = "nomic-embed-text",
     [int]$Port = 8765,
     [double]$Scale = 5,
+    [string]$ThinkOn = "",
+    [string]$ThinkOnModel = "qwen3:8b",
+    [string]$ThinkOnName = "laptop",
     [switch]$KeepOllamaTray,
     [switch]$KeepSleep
 )
@@ -79,6 +88,19 @@ if ($LASTEXITCODE -ne 0) { Fail "Could not download $Model." }
 & $Ollama pull $EmbedModel
 if ($LASTEXITCODE -ne 0) { Fail "Could not download $EmbedModel." }
 
+if ($ThinkOn) {
+    Step "Checking the brain at $ThinkOn"
+    try {
+        $tags = Invoke-RestMethod -Uri "$($ThinkOn.TrimEnd('/'))/api/tags" -TimeoutSec 5
+        $have = $tags.models | ForEach-Object { $_.name }
+        if ($have -contains $ThinkOnModel -or $have -contains "${ThinkOnModel}:latest") { Say "$ThinkOnName answers and has $ThinkOnModel." }
+        else { Say "$ThinkOnName answers, but $ThinkOnModel is not downloaded there yet (ollama pull $ThinkOnModel on it)." }
+    } catch {
+        Say "$ThinkOnName does not answer right now. That is fine: this PC thinks until it does."
+        Say "On the laptop, Ollama must listen on the network (see README: 'Think on your laptop')."
+    }
+}
+
 # ---------------------------------------------------------------- launcher
 Step "Writing data\run-otto.cmd"
 $Launcher = Join-Path $Data "run-otto.cmd"
@@ -89,6 +111,8 @@ $lines = @(
     "set OTTO_MODEL=$Model",
     "set OTTO_EMBED_MODEL=$EmbedModel",
     "set OTTO_KEEP_ALIVE=-1",
+    $(if ($ThinkOn) { "set OTTO_BRAINS=$ThinkOnName=$ThinkOn#$ThinkOnModel,this PC=http://127.0.0.1:11434#$Model" }
+      else { "set OTTO_BRAINS=" }),
     "set PYTHONUTF8=1",
     ":run",
     "rem keep the log from growing forever",
@@ -103,6 +127,8 @@ $lines = @(
     "ping -n 31 127.0.0.1 >nul",
     "goto run"
 )
+# cmd.exe reads a running .cmd file by position: stop Otto before rewriting it
+Stop-Otto
 Set-Content -Path $Launcher -Value $lines -Encoding ASCII
 Say $Launcher
 
