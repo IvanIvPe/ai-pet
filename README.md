@@ -44,6 +44,8 @@ a [three.js](https://threejs.org) page.
   the pond. Once a goal is reached, he picks a new one while he sleeps.
 - **Nights:** he sleeps from the evening until 07:00. Staying up at night
   wears him out, and if he gets exhausted he falls asleep wherever he is.
+  Someone he had not answered yet gets an answer when he wakes up.
+- **Food:** when he is starving, he eats before anything else he planned.
 - **Clothes:** his wardrobe at home has hats, scarves, a bow tie, round
   glasses and a painter's apron. He decides himself what to wear with the
   `dress()` move, and the 3D Otto wears it.

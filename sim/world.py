@@ -19,6 +19,8 @@ PLACES = {
     "library": {"pos": (8, 8),   "desc": "a small library full of old picture books", "tags": {"books"}, "open": (9, 18)},
 }
 
+STARVING = 90        # hunger from here on: food comes before every other plan
+
 MOVES = {
     "walk_to": "walk_to(place): go somewhere. Places: " + ", ".join(PLACES),
     "eat":     "eat(): eat something. Only at home or at the bakery while it is open (07-20).",
@@ -372,8 +374,46 @@ class World:
             self.activity["from"] = self.place
         return True, f"started {move}({target}) for ~{left:.0f} min"
 
+    def food_first(self, moves: list[dict]) -> list[dict]:
+        """A starving Otto eats before anything else; the rest of his plan follows after it."""
+        if self.hunger < STARVING:
+            return moves
+        def has_food(place):
+            return "food" in PLACES.get(place, {}).get("tags", ()) and self.is_open(place)
+        talks = 0
+        while talks < len(moves) and moves[talks].get("move") == "talk":
+            talks += 1                                   # a word to a visitor can come first
+        first, rest = moves[:talks], moves[talks:]
+        at = self.place
+        for m in rest:                                   # does he already go straight to food?
+            if m.get("move") == "walk_to":
+                at = m.get("target", "")
+            elif m.get("move") == "eat" and has_food(at):
+                return moves
+            else:
+                break
+        rest = [m for m in rest if m.get("move") != "eat"]
+        a = self.activity
+        walking_to = a["target"] if a and a["move"] == "walk_to" else ""
+        spot = walking_to if has_food(walking_to) else self.place if has_food(self.place) else "home"
+        why = "you are starving"
+        if spot != self.place or walking_to == spot:
+            first.append({"move": "walk_to", "target": spot, "reason": why})
+        first.append({"move": "eat", "target": "", "reason": why})
+        if rest and rest[0].get("move") == "walk_to":
+            if rest[0].get("target") == spot:
+                rest = rest[1:]
+        elif rest and spot != self.place and rest[0].get("move") not in ("sleep", "talk"):
+            first.append({"move": "walk_to", "target": self.place, "reason": "back to what you planned"})
+        return first + rest
+
     def plan(self, moves: list[dict]) -> list[str]:
         """Replace the queue with new moves and start the first one."""
+        a = self.activity
+        if (a and a["move"] == "walk_to" and moves and moves[0].get("move") == "walk_to"
+                and moves[0].get("target") == a["target"]):
+            self.queue = list(moves[1:])                 # same way: walk on, do not start over
+            return [f"started walk_to({a['target']}): already on the way, ~{a['left']:.0f} min left"]
         if self.activity:
             # remember where it happened and the rest of the old plan too
             self.paused = dict(self.activity, then=self.queue, at=self.place)

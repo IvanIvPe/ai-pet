@@ -41,6 +41,12 @@ from something that really happened here. Add to it when something new bites.
 - **`keep_alive` must be a number (`-1`), not the text `"-1"`,** or Ollama
   answers HTTP 400.
 
+- **A thought takes minutes of his time, so check the world again when it ends.**
+  Otto once fell asleep during a thought, and the finished plan made him walk
+  in his sleep. `think()` now drops a plan that arrives while he is asleep.
+- **A new plan must not undo progress.** Replanning restarted his walk home from
+  the beginning each time, so he never reached his food.
+
 ## Running 24/7 on Windows
 
 - **Stopping the scheduled task does not stop Python.** It only ends `cmd.exe`;
@@ -84,6 +90,10 @@ from something that really happened here. Add to it when something new bites.
 - **Clothes are fitted to his shape.** Change the head or body and every item
   has to be checked again.
 - Use an `InstancedMesh` for repeated parts (spines, grass, stones) so phones cope.
+
+- **Watching him on his own PC costs him thinking time.** The first new map drew
+  240,000 triangles a frame and kept the graphics chip busy. Keep far scenery
+  simple and without shadows, cap the frame rate, and measure before and after.
 
 ## Adding a new move
 

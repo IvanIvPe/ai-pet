@@ -78,6 +78,7 @@ class Runner:
         self.thinking = False
         self.call: mind.Call | None = None   # the model call of the current thought
         self.answering = False        # the current thought answers visitors
+        self.waiting: list[tuple[str, str]] = []     # what those visitors said
         self.reviewing = False        # nightly look back on the day
         self.backing_up = False
         self.backup_pause_until = 0.0
@@ -162,6 +163,10 @@ class Runner:
                 query = f"{trigger} At the {w.place}. {' '.join(w.here())}"
                 self.call = mind.Call()
                 plan = await in_daemon_thread(decide, prompt, mem, w.minutes, query, 180, self.call)
+                if w.asleep:                     # too late: a sleeping Otto does not get up and walk
+                    self.emit("event", "(Otto fell asleep in the middle of his thought.)")
+                    self.inbox = self.waiting + self.inbox       # answered when he wakes up
+                    return
                 if plan.get("_cancelled"):
                     self.emit("event", "(Otto stops his thought to listen.)")
                     return                       # a visitor spoke: the next tick answers them
@@ -185,6 +190,7 @@ class Runner:
             if plan.get("say"):
                 self.emit("say", f'Otto: "{plan["say"]}"')
                 mem.log(w.minutes, "said", f'you said: "{plan["say"]}"')
+            plan["moves"] = w.food_first(plan["moves"])
             for m in plan["moves"]:
                 why = f" because {m['reason']}" if m.get("reason") else ""
                 self.emit("plan", f"→ {m['move']}({m.get('target', '')}){why}")
@@ -194,6 +200,7 @@ class Runner:
         finally:
             self.thinking = False
             self.answering = False
+            self.waiting = []
             self.call = None
 
     def listen(self, name: str) -> None:
@@ -262,6 +269,8 @@ class Runner:
         for e in events:
             self.record(e)
         self.broadcast_state()
+        if w.asleep and self.thinking and self.call and not self.call.cancelled:
+            self.call.cancel()           # he dropped off: free the processor for the night's review
 
         if self.want_review and not self.reviewing and w.asleep:
             self.want_review = False
@@ -275,8 +284,13 @@ class Runner:
             if self.inbox and not w.asleep:
                 msgs, self.inbox = self.inbox, []
                 trigger = "; ".join(f'{n} said to you: "{t}"' for n, t in msgs)
-                trigger += ("\nThey are standing in front of you, waiting. Answer them in 'say', "
-                            "in your own words, then decide what to do.")
+                here = w.here()
+                if all(n in here for n, _ in msgs):
+                    trigger += "\nThey are standing in front of you, waiting. "
+                else:
+                    trigger += "\nThat was before you fell asleep; you have not answered yet. "
+                trigger += "Answer them in 'say', in your own words, then decide what to do."
+                self.waiting = msgs
                 await self.start_thinking(trigger, [n for n, _ in msgs])
             elif any(e.startswith("NEED") for e in events) and not w.asleep:
                 await self.start_thinking(" / ".join(events))
