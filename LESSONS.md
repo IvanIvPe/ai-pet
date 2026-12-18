@@ -105,6 +105,8 @@ from something that really happened here. Add to it when something new bites.
 - **Watching him on his own PC costs him thinking time.** The first new map drew
   240,000 triangles a frame and kept the graphics chip busy. Keep far scenery
   simple and without shadows, cap the frame rate, and measure before and after.
+- **Never give two elements on the page the same `id`.** The status line and the
+  diary window were both called `mind`, so the diary button did nothing.
 
 ## Adding a new move
 

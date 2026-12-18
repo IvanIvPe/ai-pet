@@ -187,6 +187,11 @@
     </div>
     <p id="status" aria-live="polite">Otto is somewhere nearby.</p>
     <p id="mind" hidden></p>
+    <div id="laptop" class="speed" role="group" aria-label="Whether Otto may think on the laptop" hidden>
+      <span>Use the laptop</span>
+      <button type="button" data-on="true" aria-pressed="false">Yes</button>
+      <button type="button" data-on="false" aria-pressed="false">No</button>
+    </div>
   </header>
 
   <dl class="needs" aria-label="How Otto feels">
@@ -219,7 +224,7 @@
   <button id="open-gallery" class="quiet" type="button">See his drawings</button>
 </aside>
 
-<dialog id="mind" aria-labelledby="mind-title">
+<dialog id="diary" aria-labelledby="mind-title">
   <div id="mind-body"></div>
   <form method="dialog"><button>Close</button></form>
 </dialog>
@@ -1207,6 +1212,10 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<":
 // visible only in the log, so it could go unnoticed for hours.
 function showMind(m) {
   const el = $("mind");
+  const lap = !m?.no_llm && m?.brains?.length > 1 ? m.brains[0] : null;
+  $("laptop").hidden = !lap;
+  if (lap) document.querySelectorAll("#laptop button").forEach(b =>
+    b.setAttribute("aria-pressed", String((b.dataset.on === "true") === !lap.off)));
   if (!m) { el.hidden = true; return; }
   el.hidden = false;
   if (m.no_llm) { el.className = ""; el.textContent = "Instincts only (started without a model)"; }
@@ -1218,11 +1227,12 @@ function showMind(m) {
     el.className = "ok";
     const brains = m.brains || [];
     const first = brains[0];
-    const away = b => /switched off|battery/.test(b.error || "") ? "switched off" : "away";
+    const away = b => b.off || /switched off|battery/.test(b.error || "") ? "switched off" : "away";
     let where = m.brain && brains.length > 1 ? ` on ${m.brain}` : "";
-    if (first && m.brain && m.brain !== first.name) where += ` (${first.name} is ${away(first)})`;
-    el.textContent = `Thinking with ${m.model}${where}`;
-    el.title = brains.map(b => `${b.name}: ${b.up === false ? away(b) : "ready"}`).join(", ");
+    if (first && m.brain && m.brain !== first.name && (first.off || first.up === false)) where += ` (${first.name} is ${away(first)})`;
+    el.textContent = first?.off && m.brain === first.name
+      ? `Moving his thoughts to ${brains[1].name}` : `Thinking with ${m.model}${where}`;
+    el.title = brains.map(b => `${b.name}: ${b.off || b.up === false ? away(b) : "ready"}`).join(", ");
   }
   else { el.className = ""; el.textContent = `Waiting for his first thought (${m.model})`; el.title = ""; }
 }
@@ -1239,7 +1249,7 @@ function onState(s) {
   else doing = `at the <strong>${s.place}</strong>`;
   $("status").innerHTML = `Otto is ${doing}.`;
   showMind(s.mind);
-  document.querySelectorAll(".speed button").forEach(b =>
+  document.querySelectorAll(".speed button[data-scale]").forEach(b =>
     b.setAttribute("aria-pressed", String(Number(b.dataset.scale) === s.scale)));
   $("m-belly").style.width = `${100 - s.hunger}%`;
   $("m-energy").style.width = `${s.energy}%`;
@@ -1317,9 +1327,14 @@ function connect() {
 connect();
 
 // how fast time passes (while thinking it always slows to 1x, at night it runs faster)
-document.querySelectorAll(".speed button").forEach(b => b.addEventListener("click", () =>
+document.querySelectorAll(".speed button[data-scale]").forEach(b => b.addEventListener("click", () =>
   fetch("/speed", { method: "POST", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ scale: Number(b.dataset.scale) }) })));
+
+// may Otto think on the laptop? (a thought in progress there moves to the other computer)
+document.querySelectorAll("#laptop button").forEach(b => b.addEventListener("click", () =>
+  fetch("/laptop", { method: "POST", headers: { "Content-Type": "application/json" },
+                     body: JSON.stringify({ on: b.dataset.on === "true" }) })));
 
 // his goal
 let goalKey = "";
@@ -1385,7 +1400,7 @@ $("msg").addEventListener("keydown", (e) => {
 $("open-mind").addEventListener("click", async () => {
   const body = $("mind-body");
   body.innerHTML = "<p>Opening his diary…</p>";
-  $("mind").showModal();
+  $("diary").showModal();
   try {
     const m = await (await fetch("/api/mind")).json();
     const diary = m.diary.length

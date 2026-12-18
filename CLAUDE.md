@@ -60,5 +60,7 @@ Update this section when it changes.
   `tailscale0`.
 - Tailscale on the PC starts only when the owner logs in to Windows, so after a
   reboot Otto thinks on the PC until then.
-- Not seen yet: a nightly review on the laptop.
+- There are two switches: "Use the laptop" on the page (kept on the PC) and
+  `sim.lend off` on the laptop. Both must be on for Otto to think there.
+- The first nightly review since then took about a minute.
 - Known weakness: the 8B model sometimes says things he did not do.

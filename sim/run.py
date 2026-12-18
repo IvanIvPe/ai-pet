@@ -92,6 +92,9 @@ class Runner:
         # ok: None = not asked yet, True = last call worked, False = it failed.
         self.mind_status = {"model": mind.BRAINS[0].model, "ok": None, "error": "", "since": "",
                             "no_llm": bool(args.no_llm), "brain": "", "brains": []}
+        if len(mind.BRAINS) > 1 and self.mem.get_meta("laptop_off") == "1":
+            mind.BRAINS[0].switch(False)         # the choice on the page survives a restart
+        self.show_brains()
         self.feed = collections.deque(maxlen=80)
         self.listeners: list = []     # callables(dict): the web view
         self.tasks: set[asyncio.Task] = set()
@@ -219,8 +222,24 @@ class Runner:
             if s["brain"] and s["brain"] != brain["name"]:
                 self.emit("event", f"🧠 Otto now thinks on {brain['name']} ({brain['model']})")
             s["brain"], s["model"] = brain["name"], brain["model"]
+        self.show_brains()
+
+    def show_brains(self) -> None:
         if len(mind.BRAINS) > 1:
-            s["brains"] = [b.info() for b in mind.BRAINS]
+            self.mind_status["brains"] = [b.info() for b in mind.BRAINS]
+
+    def use_laptop(self, on: bool) -> bool:
+        """The switch on the page: may Otto think on the first brain in OTTO_BRAINS?"""
+        if len(mind.BRAINS) < 2:
+            return False
+        first, second = mind.BRAINS[:2]
+        if first.off == on:                      # a real change, not a second click
+            first.switch(on)
+            self.mem.set_meta("laptop_off", "" if on else "1")
+            self.emit("event", f"Otto may think on {first.name} again" if on
+                      else f"Otto leaves {first.name} alone and thinks on {second.name}")
+            self.show_brains()
+        return True
 
     async def start_thinking(self, trigger: str, speakers: list[str] = ()) -> None:
         if not self.background:

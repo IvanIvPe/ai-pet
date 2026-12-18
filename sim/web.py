@@ -4,6 +4,7 @@ GET  /             -> web/index.html (and other files from web/)
 GET  /events       -> Server-Sent Events: world state every tick + log lines
 POST /say          -> {"name": "...", "text": "..."}: a visitor talks to Otto
 POST /speed        -> {"scale": 5}: how fast game time runs
+POST /laptop       -> {"on": false}: may Otto think on the laptop (the first of OTTO_BRAINS)?
 POST /give         -> {"name": "..."}: give Otto an acorn (once per visitor per game day)
 GET  /api/mind     -> character sheet, diary, memories (read only)
 GET  /api/gallery  -> every drawing Otto made (read only)
@@ -73,6 +74,8 @@ class Web:
                 await self.give(writer, body)
             elif method == "POST" and path == "/speed":
                 await self.speed(writer, body)
+            elif method == "POST" and path == "/laptop":
+                await self.laptop(writer, body)
             elif method == "GET" and path == "/api/mind":
                 await self.mind(writer)
             elif method == "GET" and path == "/api/gallery":
@@ -149,6 +152,19 @@ class Web:
             await self.send(writer, 400, b"need a number")
             return
         self.r.set_speed(scale)
+        await self.send(writer, 204, b"")
+
+    async def laptop(self, writer, body: bytes) -> None:
+        try:
+            on = json.loads(body or b"{}").get("on")
+        except (ValueError, AttributeError):
+            on = None
+        if not isinstance(on, bool):
+            await self.send(writer, 400, b"need on: true or false")
+            return
+        if not self.r.use_laptop(on):
+            await self.send(writer, 404, b"Otto has only one computer to think on")
+            return
         await self.send(writer, 204, b"")
 
     async def mind(self, writer) -> None:

@@ -131,12 +131,21 @@ class Brain:
         self.name = name or ("this computer" if self.local else host)
         # A remote machine (your laptop) gets its memory back when Otto stops using it.
         self.keep_alive = KEEP_ALIVE if self.local else "30m"
+        self.off = False               # switched off from the page: leave this computer alone
         self.up: bool | None = None
         self.checked = 0.0
         self.error = ""
         self.lock = threading.Lock()
 
+    def switch(self, on: bool) -> None:
+        """A call that is waiting on this brain notices within half a second (_request)."""
+        with self.lock:
+            self.off = not on
+            self.up, self.error = None, ""       # when switched on again, ask it at once
+
     def available(self) -> bool:
+        if self.off:
+            return False
         with self.lock:
             age = time.monotonic() - self.checked
             if self.up is True and age < self.UP_FOR:
@@ -174,7 +183,8 @@ class Brain:
             self.error = "" if up else (f"{type(error).__name__}: {error}" if error else "")
 
     def info(self) -> dict:
-        return {"name": self.name, "model": self.model, "up": self.up, "error": self.error[:200]}
+        return {"name": self.name, "model": self.model, "up": self.up, "off": self.off,
+                "error": self.error[:200]}
 
 
 def _brains() -> list[Brain]:
@@ -198,7 +208,7 @@ def wait_for_first(seconds: float, call: "Call | None" = None) -> bool:
     while True:
         if BRAINS[0].available():
             return True
-        if time.monotonic() >= deadline or (call and call.cancelled):
+        if BRAINS[0].off or time.monotonic() >= deadline or (call and call.cancelled):
             return False
         time.sleep(min(15, max(0.0, deadline - time.monotonic())))
 
@@ -242,6 +252,8 @@ def _request(brain: Brain, path: str, payload: dict, timeout: float, call: Call 
             while not select.select([conn.sock], [], [], 0.5)[0]:
                 if call and call.cancelled:
                     raise Cancelled()
+                if brain.off:
+                    raise BrainDown("switched off from the page")      # _ask goes on to the next one
                 if time.monotonic() > deadline:
                     raise TimeoutError(f"no answer from {brain.name} in {timeout:.0f}s")
             resp = conn.getresponse()
@@ -262,7 +274,8 @@ def _ask(path: str, make_payload, timeout: float, call: Call | None) -> tuple[di
     errors = []
     for brain in BRAINS:
         if not brain.available():
-            errors.append(f"{brain.name}: {brain.error or 'not reachable'}")
+            why = "switched off from the page" if brain.off else brain.error or "not reachable"
+            errors.append(f"{brain.name}: {why}")
             continue
         try:
             return _request(brain, path, make_payload(brain), timeout, call), brain
