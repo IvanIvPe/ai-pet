@@ -28,17 +28,18 @@ if ($task.State -ne "Running") {
 }
 
 if (-not $isAdmin) {
+    # Count before asking: he can be back within a second of taking the request.
+    $log = Join-Path $Repo "data\otto.log"
+    $before = @(Get-Content $log -Encoding UTF8 | Select-String "wakes up").Count
     Set-Content -Path $Request -Value "restart" -Encoding ASCII
     Write-Host "  Asked Otto to restart; waiting for him to notice (he finishes a thought first)..."
     $deadline = (Get-Date).AddSeconds(60)
     while ((Test-Path $Request) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
     if (-not (Test-Path $Request)) {
         $deadline = (Get-Date).AddSeconds($WaitSeconds)
-        $log = Join-Path $Repo "data\otto.log"
-        $before = (Get-Content $log -Encoding UTF8 | Select-String "wakes up").Count
         while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 2
-            if ((Get-Content $log -Encoding UTF8 | Select-String "wakes up").Count -gt $before) {
+            if (@(Get-Content $log -Encoding UTF8 | Select-String "wakes up").Count -gt $before) {
                 Write-Host "  Otto restarted with the current code."
                 exit 0
             }
