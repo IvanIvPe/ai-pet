@@ -6,14 +6,18 @@
                  what he thinks of visitors, and small changes to his own character
 - fallback():    simple instincts when the model is unavailable
 """
+import http.client
 import json
 import os
 import random
 import re
+import select
+import time
+import urllib.parse
 import urllib.request
 
 from .memory import Memory
-from .world import MOVES, PLACES, World, clock, period
+from .world import MOVES, PLACES, WARDROBE, World, clock, period
 
 def _ollama_url(raw: str) -> str:
     """OLLAMA_HOST may be '0.0.0.0:11434' (a listen address) or a full URL."""
@@ -52,9 +56,8 @@ SCHEMA = {
                 "properties": {
                     "move": {"type": "string", "enum": list(MOVES)},
                     "target": {"type": "string"},
-                    "reason": {"type": "string"},
                 },
-                "required": ["move", "target", "reason"],
+                "required": ["move", "target"],
             },
         },
         "say": {"type": "string"},
@@ -107,12 +110,56 @@ def _post(path: str, payload: dict, timeout: float) -> dict:
         return json.load(r)
 
 
-def chat(system: str, user: str, schema: dict, timeout: float = 180, temperature: float = 0.8) -> tuple[dict, str]:
-    out = _post("/api/chat", {
+class Cancelled(Exception):
+    pass
+
+
+class Call:
+    """Lets the main thread stop a model call that a worker thread is waiting on.
+
+    The worker checks `cancelled` every half second while it waits for the answer, then
+    closes the connection, which makes Ollama stop generating and frees the CPU at once
+    (used when a visitor speaks while Otto is busy with an ordinary thought).
+    """
+    def __init__(self):
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+def _post_cancellable(path: str, payload: dict, timeout: float, call: Call) -> dict:
+    if call.cancelled:
+        raise Cancelled()
+    u = urllib.parse.urlsplit(OLLAMA)
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+    try:
+        conn.request("POST", path, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+        # Ollama sends nothing until the answer is done, so wait for the first byte in short
+        # steps (a blocking read cannot be woken from another thread on Windows).
+        deadline = time.monotonic() + timeout
+        while not select.select([conn.sock], [], [], 0.5)[0]:
+            if call.cancelled:
+                raise Cancelled()
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"no answer from the model in {timeout:.0f}s")
+        resp = conn.getresponse()
+        body = resp.read()
+        if resp.status != 200:
+            raise RuntimeError(f"HTTP {resp.status}: {body[:200]!r}")
+        return json.loads(body)
+    finally:
+        conn.close()        # on Cancelled this is what tells Ollama to stop
+
+
+def chat(system: str, user: str, schema: dict, timeout: float = 180, temperature: float = 0.8,
+         call: Call | None = None) -> tuple[dict, str]:
+    payload = {
         "model": MODEL, "stream": False, "think": False, "keep_alive": KEEP_ALIVE, "format": schema,
         "options": {"temperature": temperature, "num_ctx": 6144},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-    }, timeout)
+    }
+    out = _post_cancellable("/api/chat", payload, timeout, call) if call else _post("/api/chat", payload, timeout)
     stats = f"{out.get('eval_count', 0)} tok in {out.get('total_duration', 0) / 1e9:.1f}s"
     return json.loads(out["message"]["content"]), stats
 
@@ -177,6 +224,7 @@ def perceive(w: World, mem: Memory, trigger: str) -> str:
         lines.append(f"After that you had planned: {nxt}. Your new moves will replace this plan, "
                      "so include these again if you still want to do them.")
     lines.append(w.goal_text())
+    lines.append(f"You are wearing: {w.wearing()}. Your wardrobe at home: {', '.join(WARDROBE)}.")
     if w.drawings:
         last = ", ".join(d["subject"] for d in w.drawings[-3:])
         lines.append(f"You have made {len(w.drawings)} drawings so far (latest: {last}); "
@@ -224,29 +272,36 @@ RULES = "\n".join([
     "Choose 1-3 moves to do in order. Moves are checked when they start, so plan "
     "them in a sensible order (walk somewhere first, then do the thing there). "
     "Use an empty target when a move needs none. "
+    "'thought' is one short sentence (at most 12 words) about why you do this. "
     "'say' is what you say out loud now; use an empty string if you stay quiet. "
     "If someone just spoke to you, 'say' must answer them, even if you are about to sleep or leave "
     "(then tell them so); never leave them without a word. "
     "If a move was REFUSED, read why and do what it suggests instead of trying the same move again. "
     "Only talk about things you really did or remember; do not make things up. "
     "Resting too much makes you bored; when you feel bored, do something that matters to you, "
-    "like working towards your goal.",
+    "like working towards your goal. "
+    "You dress however you like, now and then, for the weather, the time of day, your mood, "
+    "your work or a visitor; nobody tells you what to wear.",
 ])
 
 
-def decide(prompt: str, mem: Memory, now: float, query: str, timeout: float = 180) -> dict:
+def decide(prompt: str, mem: Memory, now: float, query: str, timeout: float = 180,
+           call: Call | None = None) -> dict:
     """Recall memories that fit the moment, then ask the model. Runs in a worker thread."""
     try:
         q = embed([query])
         recalled = mem.recall(q[0] if q else None, now, k=5)
         memories = "\n".join(f"- {m['text']}" for m in recalled) or "- (nothing yet)"
-        plan, stats = chat(character() + RULES, prompt.replace(RECALL_SLOT, memories), SCHEMA, timeout)
+        plan, stats = chat(character() + RULES, prompt.replace(RECALL_SLOT, memories), SCHEMA, timeout,
+                           call=call)
         plan["moves"] = [m for m in plan.get("moves", []) if isinstance(m, dict)][:3]
         if not plan["moves"]:
             return {"_error": "model chose no moves"}
         plan["_stats"] = stats
         plan["_recalled"] = [m["text"] for m in recalled]
         return plan
+    except Cancelled:
+        return {"_cancelled": True}
     except Exception as e:  # model missing, timeout, bad JSON...
         return {"_error": f"{type(e).__name__}: {e}"}
 

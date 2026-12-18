@@ -6,6 +6,7 @@ POST /say          -> {"name": "...", "text": "..."}: a visitor talks to Otto
 POST /speed        -> {"scale": 5}: how fast game time runs
 POST /give         -> {"name": "..."}: give Otto an acorn (once per visitor per game day)
 GET  /api/mind     -> character sheet, diary, memories (read only)
+GET  /api/gallery  -> every drawing Otto made (read only)
 
 Listens on 127.0.0.1 by default. With --host 0.0.0.0 it is reachable from your
 home network (or Tailscale); keep it off the open internet unless you put a
@@ -74,6 +75,8 @@ class Web:
                 await self.speed(writer, body)
             elif method == "GET" and path == "/api/mind":
                 await self.mind(writer)
+            elif method == "GET" and path == "/api/gallery":
+                await self.gallery(writer)
             elif method == "GET":
                 await self.static(writer, path)
             else:
@@ -159,6 +162,12 @@ class Web:
                          for x in sorted(mem.all_memories(), key=lambda x: -mem.strength(x, now))],
         }
         await self.send(writer, 200, json.dumps(data, ensure_ascii=False).encode(), "application/json")
+
+    async def gallery(self, writer) -> None:
+        drawings = [{"n": i + 1, "subject": d.get("subject", "something"), "when": d.get("when", ""),
+                     "sold": bool(d.get("sold"))} for i, d in enumerate(self.r.w.drawings)]
+        await self.send(writer, 200, json.dumps({"drawings": drawings}, ensure_ascii=False).encode(),
+                        "application/json")
 
     async def static(self, writer, path: str) -> None:
         rel = "index.html" if path in ("", "/") else path.lstrip("/")

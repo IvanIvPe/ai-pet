@@ -16,7 +16,9 @@ import os
 import shutil
 import sys
 import threading
+import time
 
+from . import backup as backups
 from . import mind
 from .memory import Memory
 from .mind import MODEL, consolidate, decide, fallback, perceive
@@ -34,6 +36,8 @@ MAX_SCALE = 30
 RESTART_FILE = os.path.join(DATA, "restart.request")
 RESTART_CODE = 75
 RESTART_WAIT = 180   # real seconds to let a thought or the nightly review finish first
+PORT_BUSY = 3        # exit code: the launcher tries again in 30 s (it may be free by then)
+STUCK_AFTER = 180    # real seconds without a tick: the main loop is stuck, so restart
 
 C = {"time": "\033[90m", "event": "\033[36m", "say": "\033[1;33m", "thought": "\033[35m",
      "plan": "\033[35m", "visitor": "\033[1;32m", "warn": "\033[31m", "night": "\033[34m", "goal": "\033[1;34m", "end": "\033[0m"}
@@ -72,7 +76,12 @@ class Runner:
         self.no_llm = args.no_llm
         self.background = False       # live mode: think without stopping the clock
         self.thinking = False
+        self.call: mind.Call | None = None   # the model call of the current thought
+        self.answering = False        # the current thought answers visitors
         self.reviewing = False        # nightly look back on the day
+        self.backing_up = False
+        self.backup_pause_until = 0.0
+        self.beat = time.monotonic()  # last tick, for the watchdog
         self.want_review = False
         self.inbox: list[tuple[str, str]] = []
         self.refusals = 0
@@ -144,13 +153,18 @@ class Runner:
     async def think(self, trigger: str, speakers: list[str] = ()) -> None:
         w, mem = self.w, self.mem
         self.thinking = True
+        self.answering = bool(speakers)
         try:
             if self.no_llm or self.refusals >= 2:
                 plan = fallback(w, speakers)
             else:
                 prompt = perceive(w, mem, trigger)           # reads the live world: main thread
                 query = f"{trigger} At the {w.place}. {' '.join(w.here())}"
-                plan = await in_daemon_thread(decide, prompt, mem, w.minutes, query)
+                self.call = mind.Call()
+                plan = await in_daemon_thread(decide, prompt, mem, w.minutes, query, 180, self.call)
+                if plan.get("_cancelled"):
+                    self.emit("event", "(Otto stops his thought to listen.)")
+                    return                       # a visitor spoke: the next tick answers them
                 if "_error" in plan:
                     self.emit("warn", f"mind unavailable ({plan['_error']}), using instinct")
                     self.set_mind(False, plan["_error"])
@@ -172,12 +186,20 @@ class Runner:
                 self.emit("say", f'Otto: "{plan["say"]}"')
                 mem.log(w.minutes, "said", f'you said: "{plan["say"]}"')
             for m in plan["moves"]:
-                self.emit("plan", f"→ {m['move']}({m.get('target', '')}) because {m.get('reason', '')}")
+                why = f" because {m['reason']}" if m.get("reason") else ""
+                self.emit("plan", f"→ {m['move']}({m.get('target', '')}){why}")
             for e in w.plan(plan["moves"]):
                 self.record(e)
             self.refusals = self.refusals + 1 if not w.activity else 0
         finally:
             self.thinking = False
+            self.answering = False
+            self.call = None
+
+    def listen(self, name: str) -> None:
+        """Someone spoke: stop an ordinary thought so Otto answers now, not after it."""
+        if self.thinking and not self.answering and self.call and not self.call.cancelled:
+            self.call.cancel()           # think() says so in the log once the call has stopped
 
     def set_mind(self, ok: bool, error: str = "") -> None:
         s = self.mind_status
@@ -271,6 +293,7 @@ class Runner:
         w.visitors[name] = w.minutes
         if not w.asleep:
             self.inbox.append((name, "(hands you an acorn as a gift)"))
+            self.listen(name)
         return True
 
     def visitor_says(self, name: str, text: str) -> None:
@@ -284,6 +307,43 @@ class Runner:
         else:
             self.mem.log(w.minutes, "heard", f'{name} said to you: "{text}"')
             self.inbox.append((name, text))
+            self.listen(name)
+
+    # ---- once a day: copy his life somewhere safe ----
+    async def backup(self) -> None:
+        self.backing_up = True
+        try:
+            files = backups.snapshot(self.w, mind.CHARACTER)     # main thread: see snapshot()
+            where = await in_daemon_thread(backups.write, DATA, files, self.mem)
+            ok = [x for x in where if not x.startswith("FAILED")]
+            self.emit("event", "💾 Daily backup: " + "; ".join(ok))
+            for x in where:
+                if x.startswith("FAILED"):
+                    self.emit("warn", f"backup copy failed: {x[7:]}")
+                    self.backup_pause_until = time.monotonic() + 3600
+        except Exception as e:
+            self.emit("warn", f"daily backup failed ({type(e).__name__}: {e}); trying again in an hour")
+            self.backup_pause_until = time.monotonic() + 3600
+        finally:
+            self.backing_up = False
+
+
+def watchdog(r: Runner) -> None:
+    """If the main loop stops ticking (a hang), exit so run-otto.cmd starts Otto again.
+
+    His state was saved on the last good tick. A gap seen by this thread too means the
+    PC was asleep, not that Otto hung.
+    """
+    last = time.monotonic()
+    while True:
+        time.sleep(15)
+        now = time.monotonic()
+        if now - last > 60:
+            r.beat = now                     # the whole PC slept
+        elif now - r.beat > STUCK_AFTER:
+            print(f"[watchdog] no tick for {now - r.beat:.0f}s: Otto is stuck, restarting him", flush=True)
+            os._exit(RESTART_CODE)
+        last = now
 
 
 async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | None:
@@ -297,6 +357,7 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
             loop.call_soon_threadsafe(lines.put_nowait, line.strip())
 
     threading.Thread(target=reader, daemon=True).start()
+    threading.Thread(target=watchdog, args=(r,), daemon=True).start()
     r.background = True
     if port:
         from .web import Web
@@ -305,7 +366,7 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
         except OSError:
             r.emit("warn", f"Port {port} is already in use: is Otto already running in another terminal? "
                            f"Stop that one with /quit, or start this one with --port {port + 1}.")
-            return
+            return PORT_BUSY
         shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
         extra = " (also reachable from other devices on your network)" if host in ("0.0.0.0", "::") else ""
         r.emit("event", f"Web view: http://{shown}:{port}{extra}")
@@ -318,7 +379,14 @@ async def live(r: Runner, port: int | None, host: str = "127.0.0.1") -> int | No
                                        "a real project to work on")
     step = 0.5
     restart_at = None        # loop.time() when a restart was asked for
+    next_backup_check = 0.0
     while True:
+        r.beat = time.monotonic()
+        if (loop.time() >= next_backup_check and not r.backing_up
+                and time.monotonic() >= r.backup_pause_until):
+            next_backup_check = loop.time() + 60
+            if backups.due(DATA):
+                r.spawn(r.backup())
         if restart_at is None and os.path.exists(RESTART_FILE):
             try:
                 os.remove(RESTART_FILE)

@@ -6,7 +6,8 @@
     - writes data\run-otto.cmd with your settings
     - adds two Task Scheduler tasks that start when Windows boots, even before
       anyone logs in: "Otto - Ollama" (the model server) and "Otto" (the town).
-      Otto restarts by himself if he ever crashes.
+      Otto starts again by himself if he crashes or gets stuck, and backs up
+      his data once a day (sim\backup.py).
     - opens the web port only for your home network and Tailscale
     - stops the PC from sleeping while it is plugged in
     - stops the Ollama tray app from starting a second server at login
@@ -93,8 +94,14 @@ $lines = @(
     "rem keep the log from growing forever",
     "if exist data\otto.log for %%F in (data\otto.log) do if %%~zF GTR 20000000 move /y data\otto.log data\otto.old.log >nul",
     """$Python"" -m sim.run --host 0.0.0.0 --port $Port --scale $Scale < nul >> data\otto.log 2>&1",
-    "rem 75 = Otto was asked to restart (data\restart.request): start him again with the current code",
-    "if %errorlevel%==75 goto run"
+    "rem 75 = Otto was asked to restart (data\restart.request) or his watchdog saw him stuck:",
+    "rem start him again at once with the current code",
+    "if %errorlevel%==75 goto run",
+    "rem 0 = stopped on purpose. Anything else is a crash: start again after 30 s.",
+    "rem (Task Scheduler's restart-on-failure does not react to an exit code.)",
+    "if %errorlevel%==0 goto :eof",
+    "ping -n 31 127.0.0.1 >nul",
+    "goto run"
 )
 Set-Content -Path $Launcher -Value $lines -Encoding ASCII
 Say $Launcher

@@ -31,7 +31,31 @@ MOVES = {
     "forage":  "forage(): look for acorns under the oak at home or in the reeds by the pond (you may find 0-2).",
     "work_on_goal": "work_on_goal(): do the next step of your goal. Needs the acorns for that step, at the right place.",
     "continue": "continue(): go back to what you were doing before you were interrupted.",
+    "dress":   "dress(clothes): put on or take off clothes from your wardrobe. Only at home. "
+               "Name one or more things, e.g. 'straw hat, red scarf'; naming something you already "
+               "wear takes it off; 'nothing' takes everything off.",
 }
+
+# Otto's wardrobe at home: item -> slot. One item per slot; the web view draws each one.
+WARDROBE = {
+    "beret": "head", "straw hat": "head", "knitted beanie": "head", "flower crown": "head", "top hat": "head",
+    "red scarf": "neck", "blue scarf": "neck", "bow tie": "neck",
+    "round glasses": "face",
+    "painter's apron": "body",
+}
+
+
+def clothes_named(target: str) -> list[str] | None:
+    """The wardrobe items a dress() target names. [] means 'nothing'; None means none matched."""
+    t = target.lower().replace("’", "'")
+    if re.search(r"\b(nothing|undress|everything off|take (it all|everything) off)\b", t):
+        return []
+    found = [item for item in WARDROBE if item in t]
+    if not found:          # "my scarf", "a hat": the first item whose last word is named
+        words = set(re.findall(r"[a-z']+", t))
+        found = [next(i for i in WARDROBE if i.split()[-1] == w)
+                 for w in words if any(i.split()[-1] == w for i in WARDROBE)]
+    return found or None
 
 SALES_PER_DAY = 2
 SALE_PRICE = 3
@@ -150,6 +174,7 @@ class World:
     built: list = field(default_factory=list)       # things that now exist in the world ("boat")
     sales: dict = field(default_factory=dict)       # day -> drawings sold to Vesna
     gifts: dict = field(default_factory=dict)       # visitor -> last day they gave an acorn
+    outfit: dict = field(default_factory=lambda: {"head": "beret"})   # slot -> item he wears
 
     # ---------- queries ----------
     @property
@@ -292,6 +317,11 @@ class World:
                 return f"the {self.place} is closed now"
             if self.acorns < step["cost"]:
                 return f"you need {step['cost']} acorns for this step but have only {self.acorns}"
+        if move == "dress":
+            if self.place != "home":
+                return "your wardrobe is at home: walk_to(home) first, then dress()"
+            if clothes_named(target) is None:
+                return f"you have no '{target}'; your wardrobe has: {', '.join(WARDROBE)}"
         if move == "talk" and target not in self.here():
             return self._talk_hint(target)
         if move == "continue":
@@ -335,7 +365,8 @@ class World:
         elif move == "work_on_goal":
             left = self.goal_step()["minutes"]
         else:
-            left = {"eat": 15, "draw": 45, "read": 30, "talk": 3, "rest": 20, "sell": 10, "forage": 40}[move]
+            left = {"eat": 15, "draw": 45, "read": 30, "talk": 3, "rest": 20, "sell": 10, "forage": 40,
+                    "dress": 5}[move]
         self.activity = {"move": move, "target": target, "left": left, "total": left, "reason": reason}
         if move == "walk_to":
             self.activity["from"] = self.place
@@ -397,9 +428,34 @@ class World:
             return f"found {found} acorn{'s' if found != 1 else ''} (you have {self.acorns})"
         if move == "work_on_goal":
             return self._goal_progress()
+        if move == "dress":
+            return self._dress(target)
         if move == "sleep":
             return "woke up"
         return f"finished {move}"
+
+    def wearing(self) -> str:
+        return ", ".join(self.outfit.values()) or "nothing but your spines"
+
+    def _dress(self, target: str) -> str:
+        items = clothes_named(target) or []
+        on, off = [], []
+        if not items:
+            off, self.outfit = list(self.outfit.values()), {}
+        for item in items:
+            slot = WARDROBE[item]
+            if self.outfit.get(slot) == item:
+                del self.outfit[slot]
+                off.append(item)
+            else:
+                if slot in self.outfit:
+                    off.append(self.outfit[slot])
+                self.outfit[slot] = item
+                on.append(item)
+        self.joy = clamp(self.joy + 3)
+        did = "; ".join(x for x in (f"put on {', '.join(on)}" if on else "",
+                                    f"took off {', '.join(off)}" if off else "") if x) or "changed nothing"
+        return f"{did}. You are now wearing: {self.wearing()}"
 
     def _goal_progress(self) -> str:
         step = self.goal_step()
@@ -498,6 +554,7 @@ class World:
                       "steps": [s["name"] for s in self.goal["steps"]],
                       "next": self.goal_step()} if self.goal else None),
             "done_goals": self.done_goals[-3:],
+            "outfit": list(self.outfit.values()),
         }
 
     # ---------- persistence ----------

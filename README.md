@@ -27,6 +27,9 @@ a [three.js](https://threejs.org) page.
   ("your paper and crayons are at the studio").
 - **The model is only asked when something happens:** a visitor speaks, an
   activity ends, or a need becomes urgent. It answers with strict JSON.
+- **Visitors come first.** If someone speaks while Otto is busy with an
+  ordinary thought, that thought is dropped (the model stops at once) and he
+  answers them right away.
 - **The clock never stops.** Otto pauses his activity while he thinks, but
   time, hunger and the town keep going.
 - **Instincts** take over when the model is missing or slow, so the town
@@ -41,6 +44,11 @@ a [three.js](https://threejs.org) page.
   the pond. Once a goal is reached, he picks a new one while he sleeps.
 - **Nights:** he sleeps from the evening until 07:00. Staying up at night
   wears him out, and if he gets exhausted he falls asleep wherever he is.
+- **Clothes:** his wardrobe at home has hats, scarves, a bow tie, round
+  glasses and a painter's apron. He decides himself what to wear with the
+  `dress()` move, and the 3D Otto wears it.
+- **Drawings:** everything he draws hangs in a gallery on the page ("See his
+  drawings"), drawn in crayon from what he chose to draw.
 - **Memory:** raw events during the day; at night the model picks what to
   keep, with an importance from 1 to 5. Memories fade over days and are
   recalled by meaning (embeddings) when they fit the moment.
@@ -117,8 +125,19 @@ and only read the short, changing situation each time.
    PC and on your devices, then open `http://<pc-name>:8765`.
 
 Log: `data\otto.log`. After pulling new code, restart Otto with
-`powershell -ExecutionPolicy Bypass -File deploy\windows\restart.ps1` (it asks
-for administrator rights itself). To bring a world you already have, copy your `data\`
+`powershell -ExecutionPolicy Bypass -File deploy\windows\restart.ps1` (no
+administrator rights needed: Otto saves and restarts himself).
+
+**Looking after himself:** if Otto crashes, the launcher starts him again
+after 30 seconds; if his main loop ever hangs, a watchdog restarts him. Once a
+day he backs up `state.json`, `memory.db` and `character.md` to
+`data\backups\<date>\` and, if OneDrive is signed in, to `OneDrive\Otto backups\`
+(the last 7 days are kept). Set `OTTO_BACKUP_DIR` to use another second folder,
+or `off` for the local copy only. If
+`data\backup-repo\` is a git clone of a **private** repository, he also commits
+and pushes the day's files there (it needs a key that works without a login,
+such as a deploy key). To restore, stop Otto, copy one day's three
+files into `data\` and start him again. To bring a world you already have, copy your `data\`
 folder over before running the installer.
 
 Otto's page is meant for you and people you trust. Before putting it on the
@@ -134,6 +153,8 @@ to try to talk him into things.
 | `sim/memory.py` | events, memories with fading, diary, visitors |
 | `sim/character.md` | Otto's starting character; a copy in `data/` evolves |
 | `sim/run.py` | main loop, live and test modes |
-| `sim/web.py` | tiny HTTP server: live events (SSE), talking, diary |
+| `sim/web.py` | tiny HTTP server: live events (SSE), talking, diary, gallery |
+| `sim/backup.py` | daily backups of Otto's data |
 | `web/index.html` | the 3D town and Otto's journal |
+| `LESSONS.md` | what we learned: what to do and what not to do |
 | `deploy/windows/` | install and uninstall scripts for a 24/7 Windows PC |
